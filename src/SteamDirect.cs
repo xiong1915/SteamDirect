@@ -837,8 +837,8 @@ namespace SteamDirect
                 Log("开始直连流程。");
                 await Task.Run(() => RunWorkflow());
                 FinishProgress(true);
-                Status("完成 · 已提交 Steam 启动请求");
-                Log("成功：本机代理检查通过，已提交 Steam 启动请求。");
+                Status("完成 · Steam 已重新启动");
+                Log("成功：本机代理检查通过，Steam 进程已启动。");
             }
             catch (Exception ex)
             {
@@ -893,7 +893,7 @@ namespace SteamDirect
             ProxySession.VerifyStable(ProxySettings.CheckDirect, () => Thread.Sleep(450));
             Log("连续复检通过，准备启动 Steam。");
 
-            var start = new ProcessStartInfo(steamPath, "-silent");
+            var start = new ProcessStartInfo(steamPath);
             start.WorkingDirectory = Path.GetDirectoryName(steamPath);
             start.UseShellExecute = false;
             foreach (string name in ProxySettings.ProxyVariableNames)
@@ -901,10 +901,14 @@ namespace SteamDirect
             using (SteamTrust.OpenVerified(steamPath))
                 ProxySession.VerifyAndLaunch(() => { ProxyAppShutdown.CheckStopped(); ProxySettings.CheckDirect(); }, () =>
                 {
+                    AdvanceStep(4, "正在启动 Steam…");
                     using (Process launched = Process.Start(start))
                     {
                         if (launched == null) throw new InvalidOperationException("Steam 启动请求失败。");
                         Log("Steam 进程启动请求已提交，PID=" + launched.Id);
+                        if (launched.WaitForExit(2000) && !IsSteamClientRunning(steamPath))
+                            throw new InvalidOperationException("Steam 启动后立即退出，退出码：" + launched.ExitCode + "。");
+                        Log("已确认 Steam 客户端进程正在运行。");
                     }
                 });
             session.Complete();
@@ -969,6 +973,26 @@ namespace SteamDirect
                 throw new InvalidOperationException("Steam 未能正常退出。请在任务栏托盘中右键 Steam → 退出，然后重新点击按钮（不会强杀 Steam 或游戏）。");
             Thread.Sleep(1200);
             Log("Steam 已退出。");
+        }
+
+        private static bool IsSteamClientRunning(string steamPath)
+        {
+            Process[] processes = Process.GetProcessesByName("steam");
+            try
+            {
+                foreach (Process process in processes)
+                {
+                    try
+                    {
+                        if (string.Equals(process.MainModule.FileName, steamPath, StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
+                    catch (System.ComponentModel.Win32Exception) { }
+                    catch (InvalidOperationException) { }
+                }
+                return false;
+            }
+            finally { foreach (Process process in processes) process.Dispose(); }
         }
 
         private static string FindSteamExecutable()
