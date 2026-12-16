@@ -101,7 +101,7 @@ namespace SteamDirect
     {
         internal const int Space4 = 4, Space8 = 8, Space12 = 12, Space16 = 16, Space20 = 20,
             Space24 = 24, Space32 = 32, Space40 = 40, Space48 = 48;
-        internal const int HeaderHeight = 80, ButtonHeight = 40, CompactHeight = 32, Gap = Space16, SmallGap = Space8;
+        internal const int HeaderHeight = 60, ButtonHeight = 40, CompactHeight = 32, Gap = Space16, SmallGap = Space8;
         internal const int LargeButtonHeight = 44, AppHeaderHeight = Space48, StatusBarHeight = Space32,
             SidebarWidth = 232, CollapsedSidebarWidth = 64, MinimumWindowWidth = 1100, MinimumWindowHeight = 700,
             CompactWindowWidth = 880, CompactWindowHeight = 540, ExpandedSidebarBreakpoint = 1120;
@@ -207,20 +207,24 @@ namespace SteamDirect
             }
         }
 
-        internal static Control Header(string title, string description)
+        internal static Control CreateDisclosure(string title, out Button toggle)
         {
-            var header = Grid(1, 2);
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            header.RowStyles.Add(new RowStyle(SizeType.Percent, string.IsNullOrEmpty(description)?100:64));
-            header.RowStyles.Add(new RowStyle(SizeType.Percent, string.IsNullOrEmpty(description)?0:36));
-            header.Controls.Add(new PageTitleLabel { Text = title, Dock = DockStyle.Fill, Margin = Padding.Empty,
-                Font = PageTitle, ForeColor = AppTheme.Ink, AutoEllipsis = true, TextAlign=ContentAlignment.MiddleLeft }, 0, 0);
-            header.Controls.Add(new Label { Text = description, Dock = DockStyle.Fill, Margin = Padding.Empty,
-                Font = Caption, ForeColor = AppTheme.Muted, AutoEllipsis = true }, 0, 1);
-            header.Margin = new Padding(0, 0, 0, Space12);
+            var header = new SectionRule { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(0, 1, 0, 0) };
+            toggle = new RoundedButton { Text = "+  " + title, Dock = DockStyle.Fill, Margin = Padding.Empty,
+                CaptionInset = 0, TextOnly = true, AccessibleName = title, AccessibleDescription = "已收起" };
+            AppTheme.ActionButton(toggle, false);
+            toggle.ForeColor = AppTheme.Ink;
+            toggle.Font = UiStyle.Body;
+            header.Controls.Add(toggle);
             return header;
         }
 
+        internal static Control Header(string title)
+        {
+            return new PageTitleLabel { Text = title, Dock = DockStyle.Fill,
+                Margin = new Padding(0, 0, 0, Space12), Font = PageTitle,
+                ForeColor = AppTheme.Ink, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+        }
         internal static RoundedPanel Card(bool compact = false)
         {
             return new RoundedPanel { Dock = DockStyle.Fill, BackColor = AppTheme.Surface,

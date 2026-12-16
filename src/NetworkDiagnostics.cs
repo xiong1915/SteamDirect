@@ -398,11 +398,7 @@ namespace SteamDirect
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, actionHeight));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
-            var heading = UiStyle.Grid(1, 1);
-            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            heading.Controls.Add(UiStyle.Header("网络诊断", "Steam · CS2"), 0, 0);
-            root.Controls.Add(heading, 0, 0);
-
+            root.Controls.Add(UiStyle.Header("网络诊断"), 0, 0);
             root.Controls.Add(BuildStatusCards(), 0, 1);
             root.Controls.Add(BuildControls(), 0, 2);
 

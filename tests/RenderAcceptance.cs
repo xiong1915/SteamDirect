@@ -296,6 +296,17 @@ namespace SteamDirect
                             }
                             if (page == "设置")
                             {
+                                var disclosure = Descendants(active).OfType<Button>().Single(b => b.AccessibleName == "日志与诊断");
+                                var retention = Descendants(active).OfType<NumericUpDown>().Single();
+                                Need(!retention.Visible, "Advanced settings should start collapsed.");
+                                var originalDays = retention.Value;
+                                disclosure.PerformClick();
+                                Pump(30);
+                                Need(retention.Visible && retention.Height > 0 && retention.Width > 0, "Log retention not reachable.");
+                                Capture(main, Path.Combine(output, "settings-expanded-" + sizes[index, 0] + "-" + dpi + ".png"));
+                                disclosure.PerformClick();
+                                Pump(30);
+                                Need(!retention.Visible && retention.Value == originalDays, "Collapsed settings lost retention.");
                                 var project = Descendants(active).OfType<RoundedButton>()
                                     .Single(button => button.Icon == UiIcon.External);
                                 Control parent = project.Parent;

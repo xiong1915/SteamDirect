@@ -187,7 +187,7 @@ namespace SteamDirect
             var overview = new ContentViewport(root, overviewHeight);
             pageHost.Controls.Add(overview);
             pages = new PageManager(pageHost, overview);
-            root.Controls.Add(UiStyle.Header("概览", "直连控制与本机状态"), 0, 0);
+            root.Controls.Add(UiStyle.Header("概览"), 0, 0);
             var action = UiStyle.Card();
             action.Margin = new Padding(0, 0, 0, UiStyle.Space20);
             var actionLayout = UiStyle.Grid(3, 2);
@@ -249,8 +249,8 @@ namespace SteamDirect
             maintenance.Controls.Add(utility);
             root.Controls.Add(maintenance, 0, 3);
 
-            var flowHeader = CreateDisclosure("直连流程", out flowToggle);
-            var logHeader = CreateDisclosure("操作日志", out logToggle);
+            var flowHeader = UiStyle.CreateDisclosure("直连流程", out flowToggle);
+            var logHeader = UiStyle.CreateDisclosure("操作日志", out logToggle);
             root.Controls.Add(flowHeader, 0, 4);
             root.Controls.Add(logHeader, 0, 6);
             timeline.Dock = DockStyle.Fill;
@@ -378,18 +378,6 @@ namespace SteamDirect
             Shown += (sender, args) => overviewStatus.RequestRefresh();
             AppTheme.Apply(this);
             ResumeLayout(true);
-        }
-
-        private static Control CreateDisclosure(string title, out Button toggle)
-        {
-            var header = new SectionRule { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(0, 1, 0, 0) };
-            toggle = new RoundedButton { Text = "+  " + title, Dock = DockStyle.Fill, Margin = Padding.Empty,
-                CaptionInset = 0, TextOnly = true, AccessibleName = title, AccessibleDescription = "已收起" };
-            AppTheme.ActionButton(toggle, false);
-            toggle.ForeColor = AppTheme.Ink;
-            toggle.Font = UiStyle.Body;
-            header.Controls.Add(toggle);
-            return header;
         }
 
         private void BuildNavigation()

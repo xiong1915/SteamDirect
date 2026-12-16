@@ -188,45 +188,74 @@ namespace SteamDirect
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.HeaderHeight));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
-            layout.Controls.Add(UiStyle.Header("设置", ""), 0, 0);
+            layout.Controls.Add(UiStyle.Header("设置"), 0, 0);
 
             var viewport = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty };
             var cards = UiStyle.Grid(1, 5);
             cards.Dock = DockStyle.Top;
-            cards.Height = 564;
+            const int advancedHeight = 216;
+            cards.Height = 0;
             cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            foreach (int height in new[] { 136, 108, 68, 168, 84 }) cards.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
+            foreach (int height in new[] { 160, 120, UiStyle.ButtonHeight, 0, 64 })
+            {
+                cards.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
+                cards.Height += height;
+            }
             viewport.Controls.Add(cards);
             layout.Controls.Add(viewport, 0, 1);
 
-            var appearance = Section(cards, 0, "外观", UiStyle.Space32, UiStyle.ButtonHeight);
-            night.Text = "启用夜间模式";
+            var appearance = Section(cards, 0, "外观", UiStyle.ButtonHeight, UiStyle.ButtonHeight);
+            night.Text = "深色模式";
             night.Checked = nightMode;
             night.Dock = DockStyle.Fill;
             appearance.Controls.Add(night, 0, 0);
-            appearance.Controls.Add(BuildColorPicker(themeColor), 0, 1);
+            appearance.Controls.Add(BuildColorPicker(themeColor), 0, 2);
             reduce.Text = "减少动画";
             reduce.Checked = reduceMotion;
             reduce.Dock = DockStyle.Fill;
-            appearance.Controls.Add(reduce, 0, 2);
+            appearance.Controls.Add(reduce, 0, 1);
 
-            var behavior = Section(cards, 1, "Windows 集成", UiStyle.ButtonHeight);
-            tray.Text = "关闭窗口后留在托盘";
+            var behavior = Section(cards, 1, "启动与托盘", UiStyle.ButtonHeight);
+            tray.Text = "关闭时最小化到托盘";
             tray.Checked = trayEnabled;
             tray.Dock = DockStyle.Fill;
-            startup.Text = "登录 Windows 时自动启动";
+            startup.Text = "开机自启";
             startup.Checked = autoStart;
             startup.Dock = DockStyle.Fill;
-            behavior.Controls.Add(tray, 0, 0);
-            behavior.Controls.Add(startup, 0, 1);
-            var monitoring = Section(cards, 2, "性能", UiStyle.ButtonHeight);
+            behavior.Controls.Add(startup, 0, 0);
+            behavior.Controls.Add(tray, 0, 1);
+            Button advanced;
+            const string advancedTitle = "日志与诊断";
+            cards.Controls.Add(UiStyle.CreateDisclosure(advancedTitle, out advanced), 0, 2);
+            var logs = Section(cards, 3, "日志目录", UiStyle.ButtonHeight, UiStyle.Space48, UiStyle.Space48);
+            var details = cards.GetControlFromPosition(0, 3);
+            details.Visible = false;
+            advanced.Click += (sender, args) =>
+            {
+                bool expand = !details.Visible;
+                using (new RedrawBatch(viewport))
+                {
+                    cards.SuspendLayout();
+                    try
+                    {
+                        details.Visible = expand;
+                        cards.RowStyles[3].Height = expand ? UiStyle.Scale(cards, advancedHeight) : 0;
+                        int total = 0;
+                        foreach (RowStyle style in cards.RowStyles) total += (int)Math.Round(style.Height);
+                        cards.Height = total;
+                        advanced.Text = (expand ? "−  " : "+  ") + advancedTitle;
+                        advanced.AccessibleDescription = expand ? "已展开" : "已收起";
+                    }
+                    finally { cards.ResumeLayout(true); }
+                    if (expand) viewport.ScrollControlIntoView(details);
+                }
+            };
             diagnostic.Text = "窗口性能诊断"; diagnostic.Checked = windowDiagnostics;
-            diagnostic.Dock = DockStyle.Fill; monitoring.Controls.Add(diagnostic, 0, 0);
-
-            var logs = Section(cards, 3, "日志", UiStyle.ButtonHeight, UiStyle.ButtonHeight);
+            diagnostic.Dock = DockStyle.Fill; logs.Controls.Add(diagnostic, 0, 3);
             logDirectoryBox.Text = logDirectory ?? LogStore.DirectoryPath;
             logs.Controls.Add(UiStyle.Entry(logDirectoryBox, "日志保存目录（绝对路径）"), 0, 0);
             var retention = UiStyle.Grid(2, 1);
+            retention.Margin = new Padding(0, UiStyle.Space8, 0, 0);
             retention.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             retention.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124));
             retention.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -300,7 +329,8 @@ namespace SteamDirect
                 catch (Exception ex) { NoticeDialog.Show(this, "无法打开浏览器，请访问 " + repositoryUrl + Environment.NewLine + ex.Message, "GitHub 项目"); }
             };
             about.Controls.Add(github, 1, 0);
-            Section(cards, 4, "关于", UiStyle.ButtonHeight).Controls.Add(about, 0, 0);
+            about.Margin = new Padding(0, UiStyle.Space12, 0, UiStyle.Space12);
+            cards.Controls.Add(about, 0, 4);
             layout.Controls.Add(footer, 0, 2);
             AcceptButton = save;
             CancelButton = cancel;
@@ -368,13 +398,14 @@ namespace SteamDirect
 
         private TableLayoutPanel Section(TableLayoutPanel parent, int row, string title, params int[] heights)
         {
-            var section = new SectionRule { Dock = DockStyle.Fill, BackColor = AppTheme.Page,
-                Margin = new Padding(0, 0, 0, UiStyle.Space8), Padding = new Padding(0, UiStyle.Space12, 0, 0) };
+            var section = UiStyle.Card(true);
+            section.Padding = new Padding(UiStyle.Space16, UiStyle.Space12, UiStyle.Space16, UiStyle.Space12);
+            section.Margin = new Padding(0, 0, 0, UiStyle.Space12);
             var columns = UiStyle.Grid(2, 1);
             columns.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
             columns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             columns.Controls.Add(new Label { Text = title, Dock = DockStyle.Fill, Margin = Padding.Empty,
-                Font = UiStyle.SectionTitle, ForeColor = AppTheme.Ink }, 0, 0);
+                Padding = new Padding(0, UiStyle.Space8, 0, 0), Font = UiStyle.Subtitle, ForeColor = AppTheme.Ink }, 0, 0);
             var grid = UiStyle.Grid(1, heights.Length + 1);
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             foreach (int height in heights) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
