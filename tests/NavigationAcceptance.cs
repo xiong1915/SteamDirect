@@ -261,10 +261,12 @@ namespace SteamDirect
                 int compact = UiStyle.Scale(main, UiStyle.CollapsedSidebarWidth);
                 int expanded = UiStyle.Scale(main, UiStyle.SidebarWidth);
                 Need(sidebar.Width > compact && sidebar.Width < expanded, "Sidebar edge jumped to its endpoint.");
+                Need(!host.PreviewBounds.IsEmpty && host.PreviewBounds != page.Bounds, "Content did not follow the rail.");
                 toggle.PerformClick();
                 Pump(390);
                 Need(Math.Abs((float)progress.GetValue(toggle) - initial) < .01F, "Reversed sidebar toggle did not settle.");
                 Need(sidebar.Width == initialWidth, "Reversal did not restore the actual sidebar width.");
+                Need(host.PreviewBounds.IsEmpty, "Reversal left the page covered.");
                 Console.WriteLine("SIDEBAR local animation passed intermediate state and reversal.");
             }
             Point anchor = toggle.PointToScreen(Point.Empty);
@@ -290,6 +292,7 @@ namespace SteamDirect
                     Pump(390);
                     Need(toggle.PointToScreen(Point.Empty) == anchor, "Sidebar toggle moved with the page");
                     Need(page.Bounds == host.PageBounds, "Sidebar toggle did not fit the active page");
+                    Need(host.PreviewBounds.IsEmpty, "Sidebar left the page covered.");
                     bool compact = (float)progress.GetValue(toggle) == 1F;
                     Need(compact == (host.RailOffset == 0) && host.RailOffset == (compact ? 0 : UiStyle.Scale(main, UiStyle.SidebarWidth) - UiStyle.Scale(main, UiStyle.CollapsedSidebarWidth)), "Sidebar reserved the wrong width");
                     Need(toggle.Parent.Controls.OfType<PictureBox>().Single().Visible == !compact, "Compact sidebar exposed part of the mascot");

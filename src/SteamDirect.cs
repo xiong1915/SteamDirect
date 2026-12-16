@@ -482,13 +482,14 @@ namespace SteamDirect
                 toggle.Invalidate();
 
                 // Keep native child windows stationary until the rail reaches its destination.
-                if (progress != (appliedCollapse ? 1F : 0F)) return;
                 int offset = width - compact;
-                if (pageHost.RailOffset == offset) return;
+                if (progress != (appliedCollapse ? 1F : 0F)) { pageHost.PreviewRail(offset); return; }
+                if (pageHost.RailOffset == offset) { pageHost.EndPreview(); return; }
                 using (new RedrawBatch(pageHost))
                 {
                     pageHost.RailOffset = offset;
                     pageHost.FitPage(pageHost.ActivePage);
+                    pageHost.EndPreview();
                     alignFooter();
                 }
             });
@@ -523,7 +524,9 @@ namespace SteamDirect
             {
                 sidebarCollapsed = !sidebarCollapsed;
                 updateRail();
-                railMotion.GlideTo(appliedCollapse ? 1F : 0F, UiStyle.StatusMotion);
+                if (Motion.Allowed) pageHost.BeginPreview();
+                railMotion.GlideTo(appliedCollapse ? 1F : 0F, UiStyle.PageMotion);
+                if (railMotion.Current == (appliedCollapse ? 1F : 0F)) pageHost.EndPreview();
             };
             shell.SizeChanged += (sender, args) =>
             {

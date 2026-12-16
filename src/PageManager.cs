@@ -18,14 +18,82 @@ namespace SteamDirect
     {
         internal Control ActivePage;
         internal int RailOffset;
-        internal System.Drawing.Rectangle PageBounds
+        internal Rectangle PageBounds { get { return BoundsForRail(RailOffset); } }
+        private Rectangle BoundsForRail(int offset)
         {
-            get
+            var area = DisplayRectangle;
+            int free = Math.Max(0, area.Width - offset);
+            int width = Math.Min(free, UiStyle.Scale(this, 1160));
+            return new Rectangle(area.X + offset + (free - width) / 2, area.Y, width, area.Height);
+        }
+
+        private RailFrame frame;
+        internal Rectangle PreviewBounds { get { return frame == null ? Rectangle.Empty : frame.Target; } }
+
+        internal void BeginPreview()
+        {
+            var page = ActivePage;
+            if (frame != null || page == null || !page.Visible || !page.IsHandleCreated ||
+                page.Width <= 0 || page.Height <= 0 || (long)page.Width * page.Height > 8500000) return;
+            Bitmap image = null;
+            try
             {
-                var area = DisplayRectangle;
-                int width = Math.Min(Math.Max(0, area.Width - RailOffset), UiStyle.Scale(this, 1160));
-                int left = RailOffset + Math.Max(0, area.Width - RailOffset - width) / 2;
-                return new System.Drawing.Rectangle(area.X + left, area.Y, width, area.Height);
+                image = new Bitmap(page.Width, page.Height);
+                page.DrawToBitmap(image, new Rectangle(Point.Empty, page.Size));
+                frame = new RailFrame(image) { BackColor = BackColor, Bounds = ClientRectangle, Target = page.Bounds };
+                image = null;
+                Controls.Add(frame);
+                frame.BringToFront();
+            }
+            catch (ArgumentException) { EndPreview(); }
+            catch (ExternalException) { EndPreview(); }
+            catch (OutOfMemoryException) { EndPreview(); }
+            finally { if (image != null) image.Dispose(); }
+        }
+
+        internal void PreviewRail(int offset)
+        {
+            if (frame == null) return;
+            var target = BoundsForRail(offset);
+            if (target == frame.Target) return;
+            var dirty = Rectangle.Union(frame.Target, target);
+            frame.Target = target;
+            frame.Invalidate(dirty);
+        }
+
+        internal void EndPreview()
+        {
+            var old = frame;
+            frame = null;
+            if (old != null) old.Dispose();
+        }
+
+        private sealed class RailFrame : Panel
+        {
+            private readonly Bitmap image;
+            internal Rectangle Target;
+            internal RailFrame(Bitmap image)
+            {
+                this.image = image;
+                DoubleBuffered = true;
+                SetStyle(ControlStyles.Opaque, true);
+            }
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g = e.Graphics;
+                g.Clear(BackColor);
+                if (Target.Size == image.Size) g.DrawImageUnscaled(image, Target.Location);
+                else
+                {
+                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+                    g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+                    g.DrawImage(image, Target, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel);
+                }
+            }
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing) image.Dispose();
+                base.Dispose(disposing);
             }
         }
         private const uint KeepWindowOrderAndFocus = 0x0004 | 0x0010 | 0x0200; // SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER
@@ -219,7 +287,8 @@ namespace SteamDirect
                     long stamp = Stopwatch.GetTimestamp();
                     next.Show();
                     if (diagnostic) showMs = (Stopwatch.GetTimestamp() - stamp) * 1000.0 / Stopwatch.Frequency;
-                    var surface = host as PageHost; if (surface != null) surface.ActivePage = next;
+                    var surface = host as PageHost;
+                    if (surface != null) { surface.EndPreview(); surface.ActivePage = next; }
                     var outgoing = current as IManagedPage;
                     if (outgoing != null) outgoing.LeavePage();
                     stamp = Stopwatch.GetTimestamp();
