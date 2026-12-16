@@ -4,6 +4,8 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.ServiceProcess;
@@ -302,12 +304,68 @@ namespace SteamDirect
             }
         }
 
+        [DllImport("iphlpapi.dll")]
+        private static extern uint GetBestInterfaceEx(byte[] destination, out uint index);
+
+        internal static void ValidateDns(IPAddress address)
+        {
+            if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+            byte[] bytes = address.GetAddressBytes();
+            if (IPAddress.IsLoopback(address) || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any) ||
+                (bytes.Length == 4 && bytes[0] == 198 && (bytes[1] == 18 || bytes[1] == 19)))
+                throw new InvalidOperationException("出口 DNS 指向本机或保留地址 " + address + "，无法排除 DNS 接管。");
+        }
+
+        // Query the kernel routing table locally. No DNS lookup, socket connection or probe traffic.
+        internal static void CheckRoutes()
+        {
+            var adapters = NetworkInterface.GetAllNetworkInterfaces();
+            bool found = false;
+            foreach (string target in new[] { "1.1.1.1", "208.67.222.222", "2606:4700:4700::1111", "2001:4860:4860::8888" })
+            {
+                var endpoint = new IPEndPoint(IPAddress.Parse(target), 0);
+                var socket = endpoint.Serialize();
+                var bytes = new byte[socket.Size];
+                for (int i = 0; i < bytes.Length; i++) bytes[i] = socket[i];
+                uint index;
+                uint error = GetBestInterfaceEx(bytes, out index);
+                if (error == 1231 || error == 1168 || error == 10051) continue;
+                if (error != 0) throw new Win32Exception((int)error, "无法核验出口路由。");
+                bool ipv4 = endpoint.AddressFamily == AddressFamily.InterNetwork;
+                bool matched = false;
+                foreach (var adapter in adapters)
+                {
+                    if (adapter.OperationalStatus != OperationalStatus.Up ||
+                        !adapter.Supports(ipv4 ? NetworkInterfaceComponent.IPv4 : NetworkInterfaceComponent.IPv6)) continue;
+                    var properties = adapter.GetIPProperties();
+                    if ((ipv4 ? properties.GetIPv4Properties().Index : properties.GetIPv6Properties().Index) != index) continue;
+                    if (adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+                        properties.GatewayAddresses.Count == 0 ||
+                        Regex.IsMatch(adapter.Name + " " + adapter.Description, @"(?i)\b(TUN|TAP|VPN|utun\d*|tun\d*)\b"))
+                        throw new InvalidOperationException("出口路由可疑或缺少网关：" + adapter.Name + "，请检查 VPN/TUN。");
+                    if (properties.DnsAddresses.Count == 0)
+                        throw new InvalidOperationException("出口网卡未配置 DNS：" + adapter.Name);
+                    foreach (var dns in properties.DnsAddresses)
+                    {
+                        ValidateDns(dns);
+                        foreach (var local in properties.UnicastAddresses)
+                            if (local.Address.Equals(dns))
+                                throw new InvalidOperationException("DNS 指向出口网卡自身，无法排除本机转发。");
+                    }
+                    matched = found = true;
+                    break;
+                }
+                if (!matched) throw new InvalidOperationException("无法匹配出口网卡，已停止启动。");
+            }
+            if (!found) throw new InvalidOperationException("没有可核验的网络出口。");
+        }
+
         internal static string DiagnoseProxyState()
         {
             var issues = new List<string>();
             Action[] checks = {
                 () => { int flags = ReadConnFlags(); if (flags != 1) throw new InvalidOperationException("Windows 系统代理/PAC/自动检测仍启用（标志 " + flags + "）"); },
-                CheckWinHttp, CheckEnvironment, CheckTunnels, CheckProxyProcesses, CheckProxyPorts
+                CheckWinHttp, CheckEnvironment, CheckTunnels, CheckRoutes, CheckProxyProcesses, () => CheckProxyPorts(null)
             };
             foreach (var check in checks)
             {
@@ -317,7 +375,7 @@ namespace SteamDirect
             return issues.Count == 0 ? null : string.Join("；", issues);
         }
 
-        internal static void CheckDirect()
+        internal static void CheckDirect(HashSet<int> previousPorts)
         {
             int flags = ReadConnFlags();
             if (flags != 1)
@@ -325,8 +383,10 @@ namespace SteamDirect
             CheckWinHttp();
             CheckEnvironment();
             CheckTunnels();
+            CheckRoutes();
             CheckProxyProcesses();
-            CheckProxyPorts();
+            CheckProxyPorts(previousPorts);
+            if (ReadConnFlags() != 1) throw new InvalidOperationException("复检期间系统代理被重新开启。");
         }
 
         private static readonly HashSet<string> ProxyComponents = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -388,15 +448,40 @@ namespace SteamDirect
                 throw new InvalidOperationException("代理/VPN 后台服务尚未停止：" + string.Join("、", found) + "。请通过对应软件退出服务模式。");
         }
 
-        private static void CheckProxyPorts()
+        internal static HashSet<int> LocalPorts(ProxySnapshot snapshot)
         {
-            // A still-listening Clash core can remain after the Flutter GUI exits.
-            // FlClash standard HTTP/mixed ports; do not kill whichever program owns the port.
-            foreach (System.Net.IPEndPoint ep in System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners())
+            var ports = new HashSet<int>();
+            var values = new List<string>(snapshot.ProcessEnvironment.Values);
+            values.AddRange(snapshot.UserEnvironment.Values);
+            if ((snapshot.Flags & ProxySnapshot.ManualProxy) != 0) values.Add(snapshot.Server);
+            foreach (string value in values)
             {
-                if (ep.Port == 7890 || ep.Port == 7891)
+                if (string.IsNullOrWhiteSpace(value)) continue;
+                foreach (string item in value.Split(';'))
+                {
+                    string server = item.Substring(item.IndexOf('=') + 1).Trim();
+                    Uri uri;
+                    if (Uri.TryCreate(server.Contains("://") ? server : "http://" + server, UriKind.Absolute, out uri)
+                        && uri.IsLoopback && uri.Port > 0) ports.Add(uri.Port);
+                }
+            }
+            return ports;
+        }
+
+        internal static void ValidateListeners(IEnumerable<IPEndPoint> listeners, HashSet<int> previousPorts)
+        {
+            foreach (var ep in listeners)
+            {
+                if (ep.Port == 7890 || ep.Port == 7891 || (previousPorts != null && previousPorts.Contains(ep.Port)))
                     throw new InvalidOperationException("本地端口 " + ep.Port + " 仍有程序监听，可能是代理程序。请检查 FlClash/其他代理程序后重试。");
             }
+        }
+
+        private static void CheckProxyPorts(HashSet<int> previousPorts)
+        {
+            var properties = IPGlobalProperties.GetIPGlobalProperties();
+            ValidateListeners(properties.GetActiveTcpListeners(), previousPorts);
+            ValidateListeners(properties.GetActiveUdpListeners(), previousPorts);
         }
     }
 }

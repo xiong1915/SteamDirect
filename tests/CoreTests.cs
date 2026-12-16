@@ -152,6 +152,24 @@ namespace SteamDirect
                 bool launched = false;
                 Throws<IOException>(() => ProxySession.VerifyAndLaunch(() => { throw new IOException("injected verification failure"); }, () => launched = true), "launch verification failure ignored");
                 Need(!launched, "launch ran before verification succeeded");
+                var configured = new ProxySnapshot { Flags = 3, Server = "http=localhost:8098;https=[::1]:8099" };
+                configured.UserEnvironment["ALL_PROXY"] = "socks5://127.0.0.1:10808";
+                configured.ProcessEnvironment["HTTPS_PROXY"] = "http://example.org:443";
+                var localPorts = ProxySettings.LocalPorts(configured);
+                Need(localPorts.SetEquals(new[] { 8098, 8099, 10808 }), "custom local proxy ports not isolated");
+                foreach (int port in new[] { 7890, 7891, 8098, 8099, 10808 })
+                {
+                    var listeners = new[] { new IPEndPoint(IPAddress.Any, port) };
+                    Throws<InvalidOperationException>(() => ProxySession.VerifyAndLaunch(
+                        () => ProxySettings.ValidateListeners(listeners, localPorts), () => launched = true),
+                        "proxy listener did not block launch");
+                }
+                Need(!launched, "Steam started with residual listener");
+                ProxySettings.ValidateListeners(new[] { new IPEndPoint(IPAddress.Any, 443) }, localPorts);
+                foreach (string dns in new[] { "127.0.0.1", "::1", "::ffff:127.0.0.1", "198.18.0.2", "198.19.255.254" })
+                    Throws<InvalidOperationException>(() => ProxySettings.ValidateDns(IPAddress.Parse(dns)), "local or fake DNS accepted");
+                ProxySettings.ValidateDns(IPAddress.Parse("192.168.1.1"));
+                ProxySettings.ValidateDns(IPAddress.Parse("223.6.6.6"));
                 File.WriteAllText(path, "<!DOCTYPE ProxyBackup [<!ENTITY x SYSTEM 'file:///invalid'>]><ProxyBackup Version='1'>&x;</ProxyBackup>");
                 Throws<System.Xml.XmlException>(() => ProxySnapshot.Load(path), "DTD accepted in recovery file");
             });

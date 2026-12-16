@@ -333,6 +333,8 @@ namespace SteamDirect
                 if (timeline.Visible) timeline.AdvanceSpinner(elapsed);
             });
             timeline.VisibleChanged += (sender, args) => UpdateOperationAnimation();
+            Activated += (sender, args) => UpdateOperationAnimation();
+            Deactivate += (sender, args) => cleanupPanel.SetWindowActive(false);
             elapsedTimer.Tick += (sender, args) =>
             {
                 long elapsed = operationWatch.ElapsedMilliseconds;
@@ -703,7 +705,7 @@ namespace SteamDirect
         {
             if (operationAnimation == null || Disposing || IsDisposed) return;
             bool active = running && operationWatch.IsRunning && Visible && WindowState != FormWindowState.Minimized;
-            if (cleanupPanel != null) cleanupPanel.SetWindowActive(Visible && WindowState != FormWindowState.Minimized);
+            if (cleanupPanel != null) cleanupPanel.SetWindowActive(ActiveForm == this && Visible && WindowState != FormWindowState.Minimized);
             elapsedTimer.Enabled = active;
             operationAnimation.SetPulse(active && timeline.Visible);
         }
@@ -836,8 +838,8 @@ namespace SteamDirect
         private void RunWorkflow()
         {
             AdvanceStep(0, "检查 Steam 和游戏状态...");
-            if (IsProcessRunning("GameOverlayUI") || IsProcessRunning("cs2") || IsProcessRunning("csgo"))
-                throw new InvalidOperationException("检测到 CS2/CSGO 或 Steam 游戏覆盖层。请退出游戏后重试。");
+            if (IsProcessRunning("GameOverlayUI") || SteamGameDiscovery.IsSteamGameActive())
+                throw new InvalidOperationException("检测到 Steam 游戏或覆盖层，或无法确认游戏已退出。请退出游戏后重试。");
             string steamPath = FindSteamExecutable();
             if (string.IsNullOrEmpty(steamPath))
                 throw new InvalidOperationException("未找到 Steam 安装路径。请先正常打开一次 Steam，确认注册表安装路径。软件不会启动未知文件。");
@@ -846,6 +848,8 @@ namespace SteamDirect
             using (SteamTrust.OpenVerified(steamPath)) { }
             ProxySettings.CheckPrerequisites();
             var session = new ProxySession(ProxySession.BackupPath, new WindowsProxyAccess());
+            var ports = session.LocalProxyPorts;
+            Action verifyDirect = () => ProxySettings.CheckDirect(ports);
             Log("已保存恢复点，开始本机严格直连检查。");
             try
             {
@@ -859,14 +863,14 @@ namespace SteamDirect
             ProxySettings.SetWinInetDirect();
             Log("系统代理已关闭。");
             ProxySettings.CleanLocalEnvironmentProxy(Log);
-            ProxySettings.CheckDirect();
-            Log("代理、VPN 和后台服务检查通过。");
+            verifyDirect();
+            Log("代理、端口、VPN、出口路由与 DNS 检查通过。");
 
             AdvanceStep(3, "正在关闭 Steam...");
             ShutdownSteam(steamPath);
 
             AdvanceStep(4, "启动前再次检查代理...");
-            ProxySession.VerifyStable(ProxySettings.CheckDirect, () => Thread.Sleep(450));
+            ProxySession.VerifyStable(verifyDirect, () => Thread.Sleep(450));
             Log("连续复检通过，准备启动 Steam。");
 
             var start = new ProcessStartInfo(steamPath);
@@ -875,7 +879,13 @@ namespace SteamDirect
             foreach (string name in ProxySettings.ProxyVariableNames)
                 start.EnvironmentVariables.Remove(name);
             using (SteamTrust.OpenVerified(steamPath))
-                ProxySession.VerifyAndLaunch(() => { ProxyAppShutdown.CheckStopped(); ProxySettings.CheckDirect(); }, () =>
+                ProxySession.VerifyAndLaunch(() =>
+                {
+                    ProxyAppShutdown.CheckStopped();
+                    verifyDirect();
+                    if (SteamGameDiscovery.IsSteamGameActive())
+                        throw new InvalidOperationException("游戏已启动或无法确认游戏状态，已取消重启。");
+                }, () =>
                 {
                     AdvanceStep(4, "正在启动 Steam…");
                     using (Process launched = Process.Start(start))
@@ -900,7 +910,7 @@ namespace SteamDirect
             }
             // Steam is live. Never restore proxy settings underneath the running client.
             AdvanceStep(5, "正在复核 Steam 启动后的直连状态…");
-            try { ProxySettings.CheckDirect(); }
+            try { verifyDirect(); }
             catch (Exception ex)
             {
                 throw new InvalidOperationException("Steam 已启动，直连复检未通过：" + ex.Message, ex);
@@ -932,7 +942,7 @@ namespace SteamDirect
 
         private void ShutdownSteam(string steamPath)
         {
-            if (IsProcessRunning("GameOverlayUI") || IsProcessRunning("cs2") || IsProcessRunning("csgo"))
+            if (IsProcessRunning("GameOverlayUI") || SteamGameDiscovery.IsSteamGameActive())
                 throw new InvalidOperationException("检测到游戏正在运行；不会关闭 Steam。请先退出游戏。");
             if (!IsProcessRunning("steam"))
             {

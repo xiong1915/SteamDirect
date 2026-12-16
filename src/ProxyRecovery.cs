@@ -228,6 +228,7 @@ namespace SteamDirect
             verify();
             launch();
         }
+        internal HashSet<int> LocalProxyPorts { get { return ProxySettings.LocalPorts(baseline); } }
         internal void Complete() { completed = true; }
         internal void Rollback()
         {
