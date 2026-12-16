@@ -255,11 +255,32 @@ namespace SteamDirect
             clean.Click += async (sender, args) => await CleanAsync();
             layout.Controls.Add(clean, 2, 0);
             Controls.Add(layout);
-            Load += (sender, args) => UpdateMemory();
-            timer.Interval = 5000; timer.Tick += (sender, args) => { if (!Visible) { timer.Stop(); return; } if (Motion.IsGaming != null && Motion.IsGaming()) return; UpdateMemory(); }; if (Visible) timer.Start();
+            timer.Interval = 5000;
+            timer.Tick += (sender, args) =>
+            {
+                if (Motion.IsGaming == null || !Motion.IsGaming()) UpdateMemory();
+            };
         }
-        protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); if (timer == null) return; if (Visible) { UpdateMemory(); timer.Start(); } else timer.Stop(); }
+
+        private bool windowActive;
+        internal void SetWindowActive(bool active)
+        {
+            windowActive = active;
+            if (timer == null || IsDisposed || Disposing) return;
+            bool enabled = active && Visible;
+            if (enabled == timer.Enabled) return;
+            timer.Enabled = enabled;
+            if (enabled) UpdateMemory();
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            SetWindowActive(windowActive);
+        }
+
         internal void AllowCleanup(bool value) { allowed = value; clean.Enabled = allowed && !busy; }
+
         private void UpdateMemory()
         {
             try { memory.Text = "内存占用：" + ComputerStatus.MemoryPercent() + "%"; }

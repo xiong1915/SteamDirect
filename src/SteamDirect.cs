@@ -719,6 +719,7 @@ namespace SteamDirect
         {
             if (operationAnimation == null || Disposing || IsDisposed) return;
             bool active = running && operationWatch.IsRunning && Visible && WindowState != FormWindowState.Minimized;
+            if (cleanupPanel != null) cleanupPanel.SetWindowActive(Visible && WindowState != FormWindowState.Minimized);
             elapsedTimer.Enabled = active;
             operationAnimation.SetPulse(active && timeline.Visible);
         }
@@ -922,7 +923,14 @@ namespace SteamDirect
                 }
                 throw;
             }
-            AdvanceStep(5, "已完成；文件清理仅由手动触发。");
+            // Steam is live. Never restore proxy settings underneath the running client.
+            AdvanceStep(5, "正在复核 Steam 启动后的直连状态…");
+            try { ProxySettings.CheckDirect(); }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException("Steam 已启动，直连复检未通过：" + ex.Message, ex);
+            }
+            Log("Steam 启动后直连复检通过。");
         }
 
         private void ExitFlClash()
