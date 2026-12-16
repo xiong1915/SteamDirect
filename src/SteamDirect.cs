@@ -137,12 +137,10 @@ namespace SteamDirect
         private bool restoring;
         private FormWindowState lastVisibleState = FormWindowState.Normal;
         private readonly WindowDiagnostics windowDiagnostics;
-        private HistoryMonitor history;
         private bool savingSettings;
         private readonly PageHost pageHost = new PageHost();
         private readonly Dictionary<string, Button> navigation = new Dictionary<string, Button>();
         private PageManager pages;
-        private readonly OverviewHistory recentHistory;
         private readonly Label operationResult = new Label();
         private readonly OverviewStatus overviewStatus;
 
@@ -150,14 +148,13 @@ namespace SteamDirect
         private Action synchronizeSidebar;
         internal bool IsPreparingPresentation { get; private set; }
 
-        internal MainWindow(bool background = false, HistoryMonitor historyOverride = null, UserPreferences preferencesOverride = null)
+        internal MainWindow(bool background = false, UserPreferences preferencesOverride = null)
         {
             preferences = preferencesOverride ?? UserPreferences.Load(UserPreferences.DefaultPath);
             LogStore.Initialize(preferences.LogDirectory);
             journal = new OperationLog(PostLogError);
             windowDiagnostics = new WindowDiagnostics(this) { Enabled = preferences.WindowDiagnostics };
-            history = historyOverride ?? new HistoryMonitor(HistoryMonitor.DefaultPath);
-            Motion.Reduced = preferences.ReduceMotion; Motion.IsGaming = () => history.IsPlaying;
+            Motion.Reduced = preferences.ReduceMotion; Motion.IsGaming = SteamGameDiscovery.IsGaming;
             SuspendLayout();
             AppTheme.IsDark = preferences.NightMode;
             AppTheme.TryColor(preferences.ThemeColor, out AppTheme.ThemeColor);
@@ -177,18 +174,17 @@ namespace SteamDirect
             const int actionHeight = 104, metricsHeight = 68, maintenanceHeight = 132;
             int overviewHeight = UiStyle.HeaderHeight + actionHeight + metricsHeight + maintenanceHeight +
                 2 * UiStyle.ButtonHeight + UiStyle.PagePadding.Vertical;
-            recentHistory = new OverviewHistory(OpenOverviewHistoryAsync);
             overviewStatus = new OverviewStatus();
-            var root = UiStyle.Grid(1, 10);
+            var root = UiStyle.Grid(1, 9);
             root.Padding = UiStyle.PagePadding;
             root.BackColor = AppTheme.Page;
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             foreach (int height in new[] { UiStyle.HeaderHeight, actionHeight, metricsHeight,
-                recentHistory.NaturalHeight + UiStyle.Space12, maintenanceHeight, UiStyle.ButtonHeight,
+                maintenanceHeight, UiStyle.ButtonHeight,
                 0, UiStyle.ButtonHeight, 0 })
                 root.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            var overview = new ContentViewport(root, overviewHeight + recentHistory.NaturalHeight + UiStyle.Space12);
+            var overview = new ContentViewport(root, overviewHeight);
             pageHost.Controls.Add(overview);
             pages = new PageManager(pageHost, overview);
             root.Controls.Add(UiStyle.Header("概览", "直连控制与本机状态"), 0, 0);
@@ -237,22 +233,22 @@ namespace SteamDirect
                 Font = UiStyle.Subtitle, ForeColor = AppTheme.Ink }, 0, 0);
             utility.Controls.Add(cleanupPanel, 0, 1);
             maintenance.Controls.Add(utility);
-            root.Controls.Add(maintenance, 0, 4);
+            root.Controls.Add(maintenance, 0, 3);
 
             var flowHeader = CreateDisclosure("直连流程", out flowToggle);
             var logHeader = CreateDisclosure("操作日志", out logToggle);
-            root.Controls.Add(flowHeader, 0, 5);
-            root.Controls.Add(logHeader, 0, 7);
+            root.Controls.Add(flowHeader, 0, 4);
+            root.Controls.Add(logHeader, 0, 6);
             timeline.Dock = DockStyle.Fill;
             timeline.BackColor = AppTheme.Page;
             timeline.Visible = false;
-            root.Controls.Add(timeline, 0, 6);
+            root.Controls.Add(timeline, 0, 5);
 
             var logArea = UiStyle.Grid(1, 2);
             logArea.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.Space40));
             logArea.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             logArea.Visible = false;
-            root.Controls.Add(logArea, 0, 8);
+            root.Controls.Add(logArea, 0, 7);
             logButton.Text = "打开日志文件";
             logButton.Dock = DockStyle.Left;
             logButton.Width = 132;
@@ -260,19 +256,7 @@ namespace SteamDirect
             AppTheme.ActionButton(logButton, false);
             ((RoundedButton)logButton).TextOnly = true;
             logArea.Controls.Add(logButton, 0, 0);
-            root.Controls.Add(recentHistory, 0, 3);
-            Action updateOverviewHeight = () => overview.SetMinimumHeight(overviewHeight + recentHistory.NaturalHeight +
-                UiStyle.Space12 + (root.RowStyles[6].Height > 0 ? 300 : 0) + (root.RowStyles[8].Height > 0 ? 192 : 0));
-            recentHistory.HeightChanged += () =>
-            {
-                root.SuspendLayout();
-                try
-                {
-                    root.RowStyles[3].Height = UiStyle.Scale(root, recentHistory.NaturalHeight + UiStyle.Space12);
-                    updateOverviewHeight();
-                }
-                finally { root.ResumeLayout(true); }
-            };
+            Action updateOverviewHeight = () => overview.SetMinimumHeight(overviewHeight + (root.RowStyles[5].Height > 0 ? 300 : 0) + (root.RowStyles[7].Height > 0 ? 192 : 0));
 
             Action<string, Button, Control, int, int> toggleSection = (title, button, section, row, height) =>
             {
@@ -289,8 +273,8 @@ namespace SteamDirect
                 finally { root.ResumeLayout(true); }
                 if (expand) overview.RevealTop(section, UiStyle.Scale(root, 125));
             };
-            flowToggle.Click += (sender, args) => toggleSection("直连流程", flowToggle, timeline, 6, 300);
-            logToggle.Click += (sender, args) => toggleSection("操作日志", logToggle, logArea, 8, 192);
+            flowToggle.Click += (sender, args) => toggleSection("直连流程", flowToggle, timeline, 5, 300);
+            logToggle.Click += (sender, args) => toggleSection("操作日志", logToggle, logArea, 7, 192);
 
             logButton.Click += async (s, e) =>
             {
@@ -377,8 +361,6 @@ namespace SteamDirect
 
             startHidden = background && preferences.TrayEnabled;
             Log("就绪，请先退出游戏。");
-            if (preferences.NetworkRecording) history.Start();
-            Shown += (sender, args) => recentHistory.RequestRefresh(history, preferences.NetworkRecording);
             Shown += (sender, args) => overviewStatus.RequestRefresh();
             AppTheme.Apply(this);
             ResumeLayout(true);
@@ -403,10 +385,10 @@ namespace SteamDirect
             shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             shell.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.StatusBarHeight));
-            var rail = UiStyle.Grid(1, 7);
+            var rail = UiStyle.Grid(1, 6);
             rail.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             rail.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.AppHeaderHeight));
-            for (int i = 0; i < 4; i++) rail.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.Space48));
+            for (int i = 0; i < 3; i++) rail.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.Space48));
             rail.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             rail.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.StatusBarHeight));
             var brand = UiStyle.Grid(3, 1);
@@ -430,8 +412,8 @@ namespace SteamDirect
                 Margin = Padding.Empty, TextAlign = ContentAlignment.MiddleLeft, Font = UiStyle.BodyStrong };
             brand.Controls.Add(brandText, 2, 0);
             rail.Controls.Add(brand, 0, 0);
-            string[] pages = { "概览", "网络诊断", "游戏记录", "设置" };
-            UiIcon[] icons = { UiIcon.Home, UiIcon.Network, UiIcon.History, UiIcon.Settings };
+            string[] pages = { "概览", "网络诊断", "设置" };
+            UiIcon[] icons = { UiIcon.Home, UiIcon.Network, UiIcon.Settings };
             for (int i = 0; i < pages.Length; i++)
             {
                 string page = pages[i];
@@ -445,7 +427,7 @@ namespace SteamDirect
             }
             var version = new Label { Text = AppVersion.Label, ForeColor = AppTheme.Subtle,
                 Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = UiStyle.Caption };
-            rail.Controls.Add(version, 0, 6);
+            rail.Controls.Add(version, 0, 5);
             var sidebar = new Panel { Width = UiStyle.SidebarWidth, BackColor = AppTheme.Rail, Margin = Padding.Empty };
             sidebar.Padding = new Padding(UiStyle.Space12, 0, UiStyle.Space12, 0);
             sidebar.Controls.Add(rail);
@@ -569,13 +551,6 @@ namespace SteamDirect
             }
         }
 
-        private async Task OpenOverviewHistoryAsync(string id)
-        {
-            NavigateTo("游戏记录");
-            var view = pages.ActivePage as HistoryWindow;
-            if (view != null) await view.OpenOverviewSessionAsync(id);
-        }
-
         private void NavigateTo(string page)
         {
             if (savingSettings) return;
@@ -584,41 +559,22 @@ namespace SteamDirect
                 Status("请等待直连流程完成后再切换页面。");
                 return;
             }
-            if (page == "游戏记录" && (history.IsPlaying || SteamGameDiscovery.IsSteamGameReported()))
-            {
-                Status("游戏进行中，报告已暂停。");
-                return;
-            }
             pages.DiagnosticsEnabled = preferences.WindowDiagnostics;
             if (pages.Navigate(page, () => CreatePage(page)))
             {
                 SelectNavigation(page);
                 if (page == "概览")
                 {
-                    recentHistory.RequestRefresh(history, preferences.NetworkRecording);
                     overviewStatus.RequestRefresh();
                 }
             }
         }
 
-        private HistoryWindow CreateHistoryWindow()
-        {
-            return new HistoryWindow(history.Store, () => history.IsPlaying,
-                () => !preferences.NetworkRecording ? "自动记录已关闭，可在设置中开启。" :
-                    string.IsNullOrEmpty(history.Error) ? "自动记录已开启。" : "自动记录遇到错误，请查看日志或重启应用。", true);
-        }
-
         private Form CreatePage(string page)
         {
-            if (page == "网络诊断") return new NetworkWindow(Log, openHistory: () =>
-            {
-                NavigateTo("游戏记录");
-                var report = pages.ActivePage as HistoryWindow;
-                if (report != null) report.ShowNetworkTrend();
-            });
-            if (page == "游戏记录") return CreateHistoryWindow();
+            if (page == "网络诊断") return new NetworkWindow(Log);
             var settings = new SettingsWindow(preferences.TrayEnabled, StartupSettings.IsEnabled(),
-                preferences.RetentionDays, preferences.NightMode, preferences.ThemeColor, preferences.LogDirectory, preferences.ReduceMotion, preferences.WindowDiagnostics, preferences.NetworkRecording);
+                preferences.RetentionDays, preferences.NightMode, preferences.ThemeColor, preferences.LogDirectory, preferences.ReduceMotion, preferences.WindowDiagnostics);
             settings.Synchronize = () => settings.Reload(preferences, StartupSettings.IsEnabled());
             settings.SaveRequested += () => SaveSettings(settings);
             settings.CancelRequested += () => NavigateTo("概览");
@@ -631,7 +587,6 @@ namespace SteamDirect
             {
                 journal.Complete();
                 if (pages != null) pages.Dispose();
-                history.Dispose();
                 windowDiagnostics.Dispose();
                 operationAnimation.Dispose();
                 elapsedTimer.Dispose();
@@ -663,7 +618,6 @@ namespace SteamDirect
                 // Keep a message target for tray and single-instance activation.
                 if (!IsHandleCreated) CreateHandle();
                 PerformLayout();
-                recentHistory.RequestRefresh(history, preferences.NetworkRecording, allowHidden: true);
                 overviewStatus.RequestRefresh(allowHidden: true);
                 return;
             }
@@ -706,7 +660,6 @@ namespace SteamDirect
                 windowDiagnostics.Displayed();
                 if (!WindowEnvironment.OffscreenTests) Activate();
             } finally { restoring = false; }
-            recentHistory.RequestRefresh(history, preferences.NetworkRecording);
             overviewStatus.RequestRefresh();
         }
 
@@ -744,7 +697,7 @@ namespace SteamDirect
             NavigateTo("设置");
         }
 
-        private async void SaveSettings(SettingsWindow dialog)
+        private void SaveSettings(SettingsWindow dialog)
         {
                 if (savingSettings) return;
                 savingSettings = true; dialog.SetSaving(true);
@@ -753,16 +706,7 @@ namespace SteamDirect
                     if (!dialog.ValidateThemeColor()) return;
                     Directory.CreateDirectory(dialog.LogDirectory);
                     if (dialog.AutoStart != StartupSettings.IsEnabled()) StartupSettings.SetEnabled(dialog.AutoStart);
-                    UserPreferences.Save(UserPreferences.DefaultPath, dialog.TrayEnabled, dialog.RetentionDays, dialog.NightMode, dialog.ThemeColor, dialog.LogDirectory, dialog.ReduceMotion, dialog.DiagnosticsEnabled, dialog.RecordingEnabled);
-                    if (preferences.NetworkRecording != dialog.RecordingEnabled)
-                    {
-                        var previous = history;
-                        await System.Threading.Tasks.Task.Run(() => previous.Dispose());
-                        await previous.Completion;
-                        if (IsDisposed || Disposing) return;
-                        if (dialog.RecordingEnabled) { history = previous.CreateRestart(); history.Start(); }
-                        preferences.NetworkRecording = dialog.RecordingEnabled;
-                    }
+                    UserPreferences.Save(UserPreferences.DefaultPath, dialog.TrayEnabled, dialog.RetentionDays, dialog.NightMode, dialog.ThemeColor, dialog.LogDirectory, dialog.ReduceMotion, dialog.DiagnosticsEnabled);
                     preferences.LogDirectory = dialog.LogDirectory; LogStore.DirectoryPath = preferences.LogDirectory;
                     preferences.WindowDiagnostics = dialog.DiagnosticsEnabled; windowDiagnostics.Enabled = preferences.WindowDiagnostics;
                     preferences.ReduceMotion = dialog.ReduceMotion; Motion.Reduced = preferences.ReduceMotion;

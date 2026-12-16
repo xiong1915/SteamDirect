@@ -77,9 +77,8 @@ namespace SteamDirect
         }
         private static async Task Measure(Screen screen, string directory)
         {
-            using (var monitor = new HistoryMonitor(Path.Combine(directory, "fixture.sqlite3"), () => new List<SteamGameProcess>()))
-            using (var main = new MainWindow(true, monitor, new UserPreferences {
-                NightMode = true, TrayEnabled = true, NetworkRecording = false, ReduceMotion = false }))
+            using (var main = new MainWindow(true, new UserPreferences {
+                NightMode = true, TrayEnabled = true, ReduceMotion = false }))
             using (var process = Process.GetCurrentProcess())
             {
                 main.ShowInTaskbar = false;
@@ -132,18 +131,18 @@ namespace SteamDirect
                             timer.Restart(); main.ShowMainWindow(); warm.Add(timer.Elapsed.TotalMilliseconds);
                             await Task.Delay(60);
                         }
-                        timer.Restart(); Navigate.Invoke(main, new object[] { "游戏记录" });
-                        double history = timer.Elapsed.TotalMilliseconds;
+                        timer.Restart(); Navigate.Invoke(main, new object[] { "网络诊断" });
+                        double network = timer.Elapsed.TotalMilliseconds;
                         await Task.Delay(250);
                         for (int i = 0; i < 6; i++)
                         {
                             Navigate.Invoke(main, new object[] { "概览" });
                             await Task.Delay(65);
-                            timer.Restart(); Navigate.Invoke(main, new object[] { "游戏记录" }); revisit.Add(timer.Elapsed.TotalMilliseconds);
+                            timer.Restart(); Navigate.Invoke(main, new object[] { "网络诊断" }); revisit.Add(timer.Elapsed.TotalMilliseconds);
                             await Task.Delay(65);
                         }
                         Console.WriteLine("UI first_show_ms=" + first.ToString("F2") + " warm_show_ms " + Distribution(warm) +
-                            " history_first_ms=" + history.ToString("F2") + " history_cached_ms " + Distribution(revisit));
+                            " network_first_ms=" + network.ToString("F2") + " network_cached_ms " + Distribution(revisit));
                         var gaps = new List<double>();
                         var railButton = (RoundedButton)button;
                         var rail = railButton.Parent.Parent;

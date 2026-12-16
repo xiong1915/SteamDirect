@@ -22,8 +22,6 @@ namespace SteamDirect
                 else Invalidate();
             }
         }
-        internal bool HorizontalIndicator;
-        internal bool OutlineOnly;
         internal UiIcon Icon = UiIcon.None;
         internal float CornerRadius = UiStyle.ControlRadius;
         internal int CaptionInset = UiStyle.Space12;
@@ -32,7 +30,7 @@ namespace SteamDirect
         internal float SidebarProgress;
         internal const TextFormatFlags CaptionFlags = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
 
-        private bool IsNavigation { get { return Icon == UiIcon.Home || Icon == UiIcon.Network || Icon == UiIcon.History || Icon == UiIcon.Settings; } }
+        private bool IsNavigation { get { return Icon == UiIcon.Home || Icon == UiIcon.Network || Icon == UiIcon.Settings; } }
 
         internal Rectangle CaptionBounds
         {
@@ -60,9 +58,9 @@ namespace SteamDirect
         {
             if (interaction == null) return;
             if (Enabled && (spaceDown || pointerDown && hovering))
-                interaction.Set(1F);
+                interaction.To(1F, UiStyle.ButtonMotion / 2);
             else
-                interaction.SpringTo(Enabled && hovering ? .55F : 0F, UiStyle.ButtonMotion);
+                interaction.SpringTo(Enabled && hovering ? .55F : 0F, UiStyle.ButtonMotion + 40);
         }
 
         protected override void Dispose(bool disposing) { if (disposing) { interaction.Dispose(); selection.Dispose(); } base.Dispose(disposing); }
@@ -129,7 +127,7 @@ namespace SteamDirect
             Color fill = !Enabled ? AppTheme.Background(AppTheme.Page) :
                 amount <= .55F ? Motion.Blend(BackColor, hover, amount / .55F) : Motion.Blend(hover, down, (amount - .55F) / .45F);
             bool navigation = IsNavigation;
-            if ((navigation || HorizontalIndicator || OutlineOnly) && Enabled)
+            if ((navigation) && Enabled)
                 fill = Motion.Blend(navigation
                     ? Motion.Blend(background, AppTheme.Background(AppTheme.Pill), selection.Current)
                     : background, AppTheme.Hover, .6F * amount);
@@ -140,8 +138,6 @@ namespace SteamDirect
                 using (var path = UiStyle.RoundRect(box, radius))
                 {
                     using (var brush = new SolidBrush(fill)) e.Graphics.FillPath(brush, path);
-                    if (OutlineOnly)
-                        using (var outline = new Pen(AppTheme.Edge)) e.Graphics.DrawPath(outline, path);
                 }
             }
             if (navigation && selection.Current > 0F)
@@ -155,7 +151,7 @@ namespace SteamDirect
             }
             var bounds = CaptionBounds;
             Color textColor = !Enabled ? AppTheme.Text(AppTheme.Disabled) :
-                navigation || HorizontalIndicator
+                navigation
                     ? Motion.Blend(AppTheme.Text(AppTheme.Muted), AppTheme.Text(AppTheme.Accent), selection.Current)
                     : ForeColor;
             var alignment = TextOnly ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter;
@@ -169,15 +165,6 @@ namespace SteamDirect
             if (!IconOnly || navigation && box.Width > bounds.Left)
                 TextRenderer.DrawText(e.Graphics, Text, Font, bounds, textColor,
                     alignment | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | CaptionFlags);
-            if (HorizontalIndicator && selection.Current > 0 && Width > 8 && Height > 8)
-            {
-                using (var marker = new SolidBrush(AppTheme.Background(AppTheme.Accent)))
-                {
-                    int markerWidth = Math.Max(1, (int)(Width * .64F * selection.Current));
-                    int markerHeight = Math.Max(2, (int)(2 * scale));
-                    e.Graphics.FillRectangle(marker, (Width - markerWidth) / 2, Height - markerHeight, markerWidth, markerHeight);
-                }
-            }
             if (Focused && ShowFocusCues)
                 using (var outline = UiStyle.RoundRect(RectangleF.Inflate(box, -1, -1), radius))
                 using (var focus = new Pen(AppTheme.Focus, Math.Max(1F, scale)))

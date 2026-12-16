@@ -229,8 +229,6 @@ namespace SteamDirect
                 }
                 finally { host.ResumeLayout(false); }
                 }
-                if (fresh && next is HistoryWindow && host.Visible)
-                    RedrawBatch.FlushPendingPaint(host);
                 if (diagnostic)
                 {
                     paint = stage.Elapsed.TotalMilliseconds;

@@ -43,13 +43,8 @@ namespace SteamDirect
             System.Windows.Forms.Application.SetUnhandledExceptionMode(System.Windows.Forms.UnhandledExceptionMode.ThrowException);
             WindowEnvironment.OffscreenTests = true;
             Check("proxy backup and fault injection", ProxyRecovery);
-            Check("SQLite transactions, recovery and Unicode", Storage);
-            Check("statistics and incident tracking", Statistics);
             Check("strict diagnostic input", Parsing);
-            Check("CSV formula and quote safety", Csv);
             Check("settings corruption and atomic save", Settings);
-            Check("Steam manifest boundaries", Discovery);
-            Check("monitor concurrent shutdown", MonitorLifetime);
             foreach (var type in typeof(CoreTests).Assembly.GetTypes())
             {
                 if (type == typeof(CoreTests) || !type.Name.EndsWith("Tests", StringComparison.Ordinal)) continue;
@@ -161,49 +156,6 @@ namespace SteamDirect
                 Throws<System.Xml.XmlException>(() => ProxySnapshot.Load(path), "DTD accepted in recovery file");
             });
         }
-        private static void Storage()
-        {
-            Temporary(directory =>
-            {
-                var store = new HistoryStore(Path.Combine(directory, "测试.sqlite3")); store.Initialize(); store.Initialize();
-                var session = new HistorySession { Id = "s'1", Game = "中文 =游戏", Mode = "直连", Target = "example.invalid", Start = 10 };
-                var sample = new HistorySample { SessionId = session.Id, At = 20, Mode = "直连", ExternalMs = -1, GatewayMs = 2, Dns = -1, AdapterUp = true };
-                var issue = new HistoryEvent { Id = "e'1", SessionId = session.Id, Kind = "未恢复", Start = 20 };
-                store.WriteBatch(new[] { session }, new[] { sample }, new[] { issue }); store.RecoverInterrupted();
-                var recovered = store.ListSessions()[0];
-                Need(recovered.Game == session.Game && recovered.Interrupted && recovered.End == 20, "Unicode/recovery failed");
-                Need(store.ReadEvents(session.Id)[0].End == 0, "unobserved event recovery fabricated");
-                recovered.Report = "保留报告"; store.WriteBatch(new[] { recovered }, null, null); recovered.Report = null;
-                store.WriteBatch(new[] { recovered }, null, null);
-                Need(store.ListSessions()[0].Report == "保留报告" && store.ReadSamples(session.Id).Count == 1, "upsert lost data");
-                Throws<InvalidOperationException>(() => store.WriteBatch(new[] { new HistorySession { Id = "second", Game = "Other", Mode = "未知", Start = 22 } },
-                    new[] { new HistorySample { SessionId = "orphan", At = 22, Mode = "未知" } }, null), "orphan accepted");
-                Need(store.ListSessions().Count == 1, "failed batch was not atomic");
-                Need(store.ListSessions(200, 0, "' OR 1=1 --").Count == 0, "filter was not bound");
-                Throws<ArgumentOutOfRangeException>(() => store.ReadSamplePage(session.Id, -1), "negative page accepted");
-                var reopened = new HistoryStore(Path.Combine(directory, "测试.sqlite3"));
-                Need(reopened.ReadSamples(session.Id)[0].At == 20, "reopen lost WAL data");
-                string damaged = Path.Combine(directory, "damaged.sqlite3"); byte[] data = System.Text.Encoding.UTF8.GetBytes("not a database; preserve this file"); File.WriteAllBytes(damaged, data);
-                Throws<InvalidOperationException>(() => new HistoryStore(damaged).Initialize(), "damaged database silently accepted");
-                Need(File.ReadAllBytes(damaged).SequenceEqual(data), "damaged database was overwritten");
-            });
-        }
-        private static void Statistics()
-        {
-            var metrics = HistoryStatistics.Calculate(new[] {
-                new HistorySample { At = 1, ExternalMs = 10 }, new HistorySample { At = 2, ExternalMs = -1 },
-                new HistorySample { At = 3, ExternalMs = -2 }, new HistorySample { At = 4, ExternalMs = 30 } });
-            Need(metrics.Attempts == 3 && metrics.Lost == 1 && metrics.Average == 20 && metrics.P95 == 30 && metrics.JitterCount == 0, "unknowns/loss/statistics incorrect");
-            metrics = HistoryStatistics.Calculate(new[] { new HistorySample { At = 20000, ExternalMs = 10 }, new HistorySample { At = 10000, ExternalMs = 40 } });
-            Need(metrics.JitterCount == 0, "reverse timestamps connected for jitter");
-            var tracker = new HistoryTracker("test"); var events = new List<HistoryEvent>();
-            for (int i = 0; i < 2; i++) tracker.Observe(new HistorySample { At = 1000 + i * 5000, Mode = "直连", GatewayMs = 2, ExternalMs = -1, Dns = 1, AdapterUp = true }, events);
-            Need(events.Count == 1 && events[0].Start == 1000 && events[0].End == 0, "incident debounce failed");
-            for (int i = 0; i < 2; i++) tracker.Observe(new HistorySample { At = 11000 + i * 5000, Mode = "直连", GatewayMs = 2, ExternalMs = 20, Dns = -1, AdapterUp = true }, events);
-            Need(events.Count == 2 && events[1].End == 11000, "observed recovery time incorrect");
-            Need(HistoryMonitor.Interval(.1) == 5 && HistoryMonitor.Interval(.75) == 10 && HistoryMonitor.Interval(.9) == 20, "adaptive interval regression");
-            using (var monitor = new HistoryMonitor(Path.Combine(Path.GetTempPath(), "unused.sqlite3"), () => new List<SteamGameProcess>())) { monitor.Dispose(); monitor.Start(); }
-        }
         private static void Parsing()
         {
             Need(NetworkDiagnostics.ParseServer(" ") == null, "empty optional target rejected");
@@ -214,17 +166,6 @@ namespace SteamDirect
             Need(!NetworkDiagnostics.IsInfoReply(new byte[6]) && !NetworkDiagnostics.IsInfoReply(null), "truncated A2S reply accepted");
             Need(NetworkDiagnostics.ErrorResponseProvesTargetReachable(false, 403) && !NetworkDiagnostics.ErrorResponseProvesTargetReachable(false, 407) &&
                 !NetworkDiagnostics.ErrorResponseProvesTargetReachable(true, 403), "proxy error mistaken for target reachability");
-        }
-        private static void Csv()
-        {
-            var method = typeof(HistoryWindow).GetMethod("CsvRow", BindingFlags.NonPublic | BindingFlags.Static);
-            using (var writer = new StringWriter())
-            {
-                method.Invoke(null, new object[] { writer, new[] { "=CMD()", "  +123", "@SUM(1)", "\tvalue", "line\n\"quoted\"", null } });
-                string value = writer.ToString();
-                Need(value.StartsWith("\"'=CMD()\",\"'  +123\",\"'@SUM(1)\",\"'\tvalue\","), "formula/tab prefix not neutralized");
-                Need(value.Contains("\"line\n\"\"quoted\"\"\",\"\""), "quote/newline escaping incorrect");
-            }
         }
         private static void Settings()
         {
@@ -245,36 +186,6 @@ namespace SteamDirect
                 Need(File.ReadAllText(path) == before && Directory.GetFiles(directory, "*.new-*").Length == 0, "failed save damaged existing preferences");
                 string fake = Path.Combine(directory, "steam.exe"); File.WriteAllText(fake, "not an executable");
                 Throws<InvalidOperationException>(() => { using (SteamTrust.OpenVerified(fake)) { } }, "unsigned executable trusted");
-            });
-        }
-        private static void Discovery()
-        {
-            Temporary(directory =>
-            {
-                string apps = Path.Combine(directory, "steamapps"); Directory.CreateDirectory(apps);
-                File.WriteAllText(Path.Combine(apps, "appmanifest_123.acf"), "\"appid\" \"123\"\n\"name\" \"测试游戏\"\n\"installdir\" \"Game\"");
-                File.WriteAllText(Path.Combine(apps, "appmanifest_124.acf"), "\"appid\" \"124\"\n\"installdir\" \"..\"");
-                File.WriteAllText(Path.Combine(apps, "appmanifest_125.acf"), "\"appid\" \"126\"\n\"installdir\" \"Other\"");
-                File.WriteAllText(Path.Combine(apps, "appmanifest_431960.acf"), "\"appid\" \"431960\"\n\"installdir\" \"Wallpaper\"");
-                var scanner = new SteamGameDiscovery(directory);
-                var read = typeof(SteamGameDiscovery).GetMethod("ReadLibrary", BindingFlags.NonPublic | BindingFlags.Instance);
-                var games = (System.Collections.ICollection)read.Invoke(scanner, null);
-                Need(games.Count == 1, "manifest traversal, mismatched AppID or excluded tool accepted");
-            });
-        }
-        private static void MonitorLifetime()
-        {
-            // No games are returned: these workers never perform ping, DNS or proxy writes.
-            Temporary(directory =>
-            {
-                for (int i = 0; i < 80; i++)
-                {
-                    var monitor = new HistoryMonitor(Path.Combine(directory, i + ".sqlite3"), () => new List<SteamGameProcess>());
-                    Task.WaitAll(Task.Run(() => monitor.Start()), Task.Run(() => monitor.Dispose()));
-                    var worker = (Task)typeof(HistoryMonitor).GetField("worker", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(monitor);
-                    if (worker != null) worker.Wait();
-                    Need(!monitor.IsPlaying, "disposed monitor retained playing status");
-                }
             });
         }
     }

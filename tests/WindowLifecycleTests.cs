@@ -15,9 +15,6 @@ namespace SteamDirect
             WindowEnvironment.OffscreenTests=true; Motion.Reduced=true;
             Check(WindowEnvironment.Fit(new Rectangle(1800,100,1100,900),new Rectangle(0,0,1920,1040))==new Rectangle(820,100,1100,900),"Moved monitor bounds must fit work area");
             Check(WindowEnvironment.Fit(new Rectangle(-2000,-50,2500,1600),new Rectangle(-1920,0,1920,1040))==new Rectangle(-1920,0,1920,1040),"Negative origin and reduced work area");
-            var detached = new ListViewItem("正在移除的记录") { Tag = new HistorySession() }; detached.SubItems.AddRange(new[]{"2026-11-15 12:00:00","游玩 25 小时 10 分 15 秒","直连"});
-            var heights = (int[])typeof(HistoryWindow).GetMethod("RecordTextHeights",BindingFlags.NonPublic|BindingFlags.Static).Invoke(null,new object[]{detached,200});
-            Check(heights.Length==3&&heights[2]>0,"Detached record during refresh must not cause null reference");
             using(var form=new DesktopForm{StartPosition=FormStartPosition.Manual,Location=new Point(-24000,-24000),ShowInTaskbar=false,ClientSize=new Size(600,400)})
             using(var text=new RichTextBox{Multiline=true,Text=new string('x',5)})
             using(var frame=new NativeScrollFrame(text))

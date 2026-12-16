@@ -169,7 +169,6 @@ namespace SteamDirect
             original.Back = light;
             control.BackColor = Background(light);
         }
-        internal static readonly Color ReportAction = Color.FromArgb(0x24, 0x65, 0x67);
 
         internal static void ActionButton(Button button, bool primary)
         {
@@ -296,13 +295,6 @@ namespace SteamDirect
                     push.BackColor = AppTheme.primary;
                     push.ForeColor = primaryText;
                 }
-                if (original.Back == ReportAction)
-                {
-                    push.ForeColor = Color.White;
-                    push.FlatAppearance.MouseOverBackColor = Color.FromArgb(0x2B, 0x74, 0x76);
-                    push.FlatAppearance.MouseDownBackColor = Color.FromArgb(0x1D, 0x57, 0x59);
-                }
-                else
                 {
                     push.FlatAppearance.MouseOverBackColor = primary ? AccentHover : Hover;
                     push.FlatAppearance.MouseDownBackColor = primary ? AccentPressed : Edge;

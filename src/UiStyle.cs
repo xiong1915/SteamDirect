@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace SteamDirect
 {
-    internal enum UiIcon { None, Home, Network, History, Settings, External, Sidebar }
+    internal enum UiIcon { None, Home, Network, Settings, External, Sidebar }
 
     internal sealed class FluentTooltip : ToolTip
     {
@@ -182,7 +182,7 @@ namespace SteamDirect
                 if (reveal == null || !Visible || !IsHandleCreated || !Motion.Allowed) return;
                 var form = FindForm();
                 var main = TopLevelControl as MainWindow;
-                if (form is HistoryWindow || (main != null && main.IsPreparingPresentation)) return;
+                if ((main != null && main.IsPreparingPresentation)) return;
                 reveal.Set(0F);
                 reveal.To(1F, PageMotion);
             }
@@ -338,11 +338,6 @@ namespace SteamDirect
                         graphics.DrawEllipse(pen, 3, 3, 18, 18);
                         graphics.DrawEllipse(pen, 8, 3, 8, 18);
                         graphics.DrawLine(pen, 3, 12, 21, 12);
-                        break;
-                    case UiIcon.History:
-                        graphics.DrawArc(pen, 4, 4, 16, 16, -130, 310);
-                        graphics.DrawLines(pen, new[] { new PointF(2, 4), new PointF(2, 9), new PointF(7, 9) });
-                        graphics.DrawLines(pen, new[] { new PointF(12, 7), new PointF(12, 12), new PointF(16, 14) });
                         break;
                     case UiIcon.Settings:
                         for (int i = 0; i < 3; i++)

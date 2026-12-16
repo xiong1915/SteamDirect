@@ -26,7 +26,6 @@ namespace SteamDirect
         private static void Pump(int milliseconds) { var watch = Stopwatch.StartNew(); while (watch.ElapsedMilliseconds < milliseconds) { Application.DoEvents(); Need(!OwnForeground(),"Test process activated a foreground window"); Thread.Sleep(5); } }
         private static void Await(Task task) { var watch = Stopwatch.StartNew(); while (!task.IsCompleted && watch.ElapsedMilliseconds < 10000) Pump(5); if (!task.IsCompleted) throw new TimeoutException("Fixture asynchronous operation timed out"); task.GetAwaiter().GetResult(); }
         private static object Field(object target, string name) { return target.GetType().GetField(name, Private).GetValue(target); }
-        private static Task Refresh(HistoryWindow form) { var clock=Stopwatch.StartNew(); while ((bool)Field(form,"loadingRecords") && clock.ElapsedMilliseconds<10000) Pump(5); return (Task)typeof(HistoryWindow).GetMethod("RefreshAsync", Private).Invoke(form, new object[] { (int?)null }); }
         private static void Capture(Form form, string path) { form.PerformLayout(); using (var image = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(image, new Rectangle(Point.Empty, image.Size)); image.Save(path); } }
         private static void Collect(Control root, Dictionary<Control, Font> fonts) { fonts.Add(root, root.Font); foreach (Control child in root.Controls) Collect(child, fonts); }
         private static void Need(bool value, string message) { if (!value) throw new Exception(message); }
@@ -45,59 +44,15 @@ namespace SteamDirect
             IntPtr foreground = GetForegroundWindow();
             var awareness=typeof(HighDpi).GetProperty("Awareness",BindingFlags.Static|BindingFlags.NonPublic); Console.WriteLine("Runtime awareness="+(awareness==null?"baseline/not-instrumented":awareness.GetValue(null,null)));
             try {
-                using (var monitor = new HistoryMonitor(Path.Combine(temporary, "fixture.sqlite3"), () => new List<SteamGameProcess>())) {
-                    var store = monitor.Store; store.Initialize();
-                    long stamp = new DateTimeOffset(DateTime.Today.AddHours(12)).ToUnixTimeMilliseconds();
-                    var sessions = new List<HistorySession>(); var samples = new List<HistorySample>(); var incidents = new List<HistoryEvent>();
-                    for (int i = 0; i < 16; i++) {
-                        var session = new HistorySession { Id = "fixture-" + i, Game = i == 0 ? "Counter-Strike 2 · 合成对局" : "验收游戏 " + i, Mode = i % 2 == 0 ? "直连" : "代理", Target = "192.0.2.1", Start = stamp - i * 600000, End = stamp - i * 600000 + 300000 };
-                        sessions.Add(session);
-                        for (int n = 0; n < 60; n++) samples.Add(new HistorySample { SessionId = session.Id, At = session.Start + n * 5000, Mode = session.Mode, Gateway = "192.0.2.254", GatewayMs = 2, ExternalMs = n >= 28 && n <= 30 ? -1 : 20 + n % 9, Dns = 1, AdapterUp = true });
-                        if (i == 0) incidents.Add(new HistoryEvent { Id = "issue", SessionId = session.Id, Kind = "外部探测异常", Start = session.Start + 140000, End = session.Start + 160000 });
-                    }
-                    sessions.Add(new HistorySession { Id = "yesterday", Game = "昨日记录", Mode = "直连", Target = "192.0.2.1", Start = stamp - 86400000, End = stamp - 86000000 });
-                    store.WriteBatch(sessions, samples, incidents);
                     if (args.Length > 1 && args[1] == "visible-performance") { DesktopPerformance.Run(temporary); return 0; }
-                    if (args.Length > 1 && args[1] == "tray") { ProbeFirstTrayOpen(monitor, output); return 0; }
-                    if (args.Length > 1 && args[1] == "monitors") { ProbeMonitors(monitor, output); return 0; }
-                    if (args.Length > 1 && args[1] == "desktop") { MainMatrix(monitor, output); return 0; }
-                    int[,] matrix = { {1920,1080,96}, {1920,1080,120}, {2560,1440,96}, {2560,1440,144}, {3840,2160,144}, {3840,2160,168}, {3840,2160,192} };
-                    foreach (string theme in new[] { "dark", "light", "red" }) {
-                        AppTheme.SetTheme(theme != "light", theme == "red" ? "#FF0000" : "#6750A4");
-                        for (int m = 0; m < matrix.GetLength(0); m++) {
-                            if (baseline && m != 1 && m != 5) continue;
-                            using (var form = new HistoryWindow(store)) {
-                                Console.WriteLine("BEGIN fixture "+theme+" matrix="+m);
-                                form.ShowInTaskbar = false; form.StartPosition = FormStartPosition.Manual; form.Location = new Point(-24000,-24000); form.Show(); Await(Refresh(form));
-                                Console.WriteLine("READY data "+theme+" matrix="+m);
-                                int native = form.DeviceDpi, desired = matrix[m,2]; WindowEnvironment.LayoutDpi = desired;
-                                // Geometric/font simulation only. Does not claim a physical DPI or display switch.
-                                var originals = new Dictionary<Control,Font>(); Collect(form, originals); var owned = new List<Font>();
-                                try {
-                                    form.AutoScaleMode = AutoScaleMode.None; form.MinimumSize = Size.Empty;
-                                    float factor = desired / (float)native; form.Scale(new SizeF(factor,factor));
-                                    foreach (var item in originals) { var font = new Font(item.Value.FontFamily, item.Value.Size * factor, item.Value.Style); owned.Add(font); item.Key.Font = font; }
-                                    form.ClientSize = new Size(matrix[m,0] - 80, matrix[m,1] - 100); form.PerformLayout(); Await(Refresh(form)); Pump(20);
-                                    var records = (ListView)Field(form,"records"); Need(records.Items.Count > 0, "History load failed");
-                                    Capture(form, Path.Combine(output, theme + "-" + matrix[m,0] + "x" + matrix[m,1] + "-" + desired + "dpi-simulated.png"));
-                                    if (m == 1 && !baseline) {
-                                        Console.WriteLine("BEGIN keyword"); var filter=(TextBox)Field(form,"gameFilter"); filter.Text="不存在的游戏"; Await(Refresh(form)); Need(records.Items.Count==0,"Keyword filter failed"); filter.Clear();
-                                        Console.WriteLine("BEGIN mode"); var mode=(ComboBox)Field(form,"modeFilter"); mode.SelectedIndex=2; Await(Refresh(form)); foreach(ListViewItem item in records.Items) Need(((HistorySession)item.Tag).Mode=="代理","Mode filter failed"); mode.SelectedIndex=0;
-                                        Console.WriteLine("BEGIN scope"); var scope=(ComboBox)Field(form,"recordScope"); scope.SelectedIndex=1; Await(Refresh(form)); filter.Text="昨日记录"; Await(Refresh(form)); Need(records.Items.Count==1,"History scope failed"); filter.Clear(); scope.SelectedIndex=0; Await(Refresh(form));
-                                        Console.WriteLine("BEGIN tabs"); foreach(Control tab in Descendants(form)) if(tab is HistorySections) { var sections=(HistorySections)tab; for(int n=0;n<sections.PageCount;n++){ sections.SelectPage(n); Capture(form,Path.Combine(output,theme+"-tab-"+n+".png")); } }
-                                        Console.WriteLine("BEGIN export"); var export=typeof(HistoryWindow).GetMethod("WriteCsv",Private); export.Invoke(form,new object[]{Path.Combine(output,theme+"-fixture.csv"),sessions[0],CancellationToken.None}); Need(File.ReadAllText(Path.Combine(output,theme+"-fixture.csv")).Contains("incident"),"CSV export failed");
-                                    }
-                                    Console.WriteLine("PASS layout simulation " + theme+" "+matrix[m,0]+"x"+matrix[m,1]+" requested_dpi="+desired+" native_dpi="+native+" client="+form.ClientSize);
-                                } finally { form.Dispose(); WindowEnvironment.LayoutDpi = 0; foreach(var font in owned) font.Dispose(); }
-                            }
-                        }
-                    }
-                    if (baseline) { Console.WriteLine("Baseline matched-size synthetic captures only; no business or performance pass implied."); return 0; }
-                    MainMatrix(monitor,output);
-                    using(var main=new MainWindow(false,monitor)) {
+                    if (args.Length > 1 && args[1] == "tray") { ProbeFirstTrayOpen(output); return 0; }
+                    if (args.Length > 1 && args[1] == "monitors") { ProbeMonitors(output); return 0; }
+                    if (args.Length > 1 && args[1] == "desktop") { MainMatrix(output); return 0; }
+                    MainMatrix(output);
+                    using(var main=new MainWindow(false)) {
                         main.ShowInTaskbar=false;main.StartPosition=FormStartPosition.Manual;main.Location=new Point(-24000,-24000);main.Show();Pump(20);
                         int before; using(var process=Process.GetCurrentProcess()) before=GetGuiResources(process.Handle,0);
-                        foreach(string page in new[]{"概览","游戏记录","网络诊断","设置"}) {
+                        foreach(string page in new[]{"概览","网络诊断","设置"}) {
                             typeof(MainWindow).GetMethod("NavigateTo",Private).Invoke(main,new object[]{page});Pump(50);
                             var diagnostic=Field(main,"windowDiagnostics"); diagnostic.GetType().GetField("Enabled",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(diagnostic,true);
                             IntPtr handle=main.Handle; var watch=Stopwatch.StartNew();
@@ -107,20 +62,18 @@ namespace SteamDirect
                         }
                         main.Hide();Pump(20);Need(Motion.ActiveCount==0,"Hidden animations still active");GC.Collect();GC.WaitForPendingFinalizers();
                         using(var process=Process.GetCurrentProcess()) Console.WriteLine("GDI before/after restore pages="+before+"/"+GetGuiResources(process.Handle,0)+" working_set_MB="+(process.WorkingSet64/1048576.0).ToString("F1"));
-                        Need(monitor.PingCount==0&&monitor.DnsCount==0,"Fixture accessed network");
                     }
-                }
                 Need(!OwnForeground(),"Test process owns foreground window");
                 if (GetForegroundWindow()!=foreground) Console.WriteLine("User foreground window changed during test; no fixture foreground activation observed.");
-                Console.WriteLine("PASS offscreen captures / isolated SQLite / keyword / mode / range / CSV / four tabs / 80 restore cycles. Physical DPI, tray shell clicks and full compositor latency: BLOCKED (no isolated GUI session)."); return 0;
+                Console.WriteLine("PASS offscreen captures and 60 restores.");return 0;
             } catch(Exception ex) {Console.Error.WriteLine(ex);return 1;}
             finally {Motion.IsGaming=null;try{Directory.Delete(temporary,true);}catch(IOException){}}
         }
-        private static void ProbeFirstTrayOpen(HistoryMonitor monitor, string output)
+        private static void ProbeFirstTrayOpen(string output)
         {
-            using (var main = new MainWindow(true, monitor, new UserPreferences
+            using (var main = new MainWindow(true, new UserPreferences
             {
-                NetworkRecording = false, TrayEnabled = true, ReduceMotion = false, WindowDiagnostics = true
+                TrayEnabled = true, ReduceMotion = false, WindowDiagnostics = true
             }))
             {
                 main.ShowInTaskbar = false;
@@ -129,10 +82,6 @@ namespace SteamDirect
                 main.Show();
                 Need(main.IsHandleCreated && !main.Visible, "Background startup exposed the main window.");
                 IntPtr hwnd = main.Handle;
-                var recent = (OverviewHistory)Field(main, "recentHistory");
-                var wait = Stopwatch.StartNew();
-                while (recent.RecordCount == 0 && wait.ElapsedMilliseconds < 3000) Pump(20);
-                Need(recent.RecordCount > 0 && !main.Visible, "History was not prepared while hidden.");
                 bool revealedThroughCloak = false;
                 main.VisibleChanged += (sender, args) =>
                 {
@@ -148,25 +97,21 @@ namespace SteamDirect
                 Need(main.Visible && revealedThroughCloak && DwmGetWindowAttribute(hwnd, 14, out after, sizeof(int)) == 0 &&
                     (after & 1) == 0 && !OwnForeground(), "First tray restore did not finish its paint while cloaked.");
                 var nav = typeof(MainWindow).GetMethod("NavigateTo", Private);
-                nav.Invoke(main, new object[] { "游戏记录" });
+                nav.Invoke(main, new object[] { "网络诊断" });
                 var manager = (PageManager)Field(main, "pages");
-                var history = manager.ActivePage as HistoryWindow;
-                Need(history != null && history.Visible && history.IsHandleCreated &&
-                    manager.LastMeasurement != null && !manager.LastMeasurement.Contains("native_paints=0 "),
-                    "The first history navigation did not dispatch its page paint before returning.");
                 Console.WriteLine("PASS first tray restore " + restore.Elapsed.TotalMilliseconds.ToString("F2") +
-                    "ms, cached rows=" + recent.RecordCount + ", " + manager.LastMeasurement);
-                Capture(main, Path.Combine(output, "tray-history-first.png"));
+                    "ms, " + manager.LastMeasurement);
+                Capture(main, Path.Combine(output, "tray-network-first.png"));
             }
         }
 
-        private static void ProbeMonitors(HistoryMonitor monitor, string output)
+        private static void ProbeMonitors(string output)
         {
             var screens = Screen.AllScreens.OrderByDescending(screen => screen.Primary).ToArray();
             Need(screens.Length >= 2, "The hidden-window transition requires at least two active monitors.");
-            using (var main = new MainWindow(false, monitor, new UserPreferences
+            using (var main = new MainWindow(false, new UserPreferences
             {
-                NetworkRecording = false, TrayEnabled = false, ReduceMotion = true
+                TrayEnabled = false, ReduceMotion = true
             }))
             {
                 main.StartPosition = FormStartPosition.Manual;
@@ -202,7 +147,7 @@ namespace SteamDirect
                 Pump(50);
                 main.Show();
                 OffscreenGeometry.Resize(main, new Size(1250, 760));
-                foreach (string page in new[] { "网络诊断", "游戏记录", "设置" })
+                foreach (string page in new[] { "网络诊断", "设置" })
                 { navigate.Invoke(main, new object[] { page }); Pump(40); }
                 var manager = Field(main, "pages");
                 var settings = (Form)manager.GetType().GetProperty("ActivePage", Private).GetValue(manager, null);
@@ -212,7 +157,7 @@ namespace SteamDirect
                     var bounds = screen.Bounds;
                     Need(SetWindowPos(handle, IntPtr.Zero, bounds.X + 24, bounds.Y + 24, 0, 0, 0x215), "Moving visible test window failed.");
                     Pump(100);
-                    foreach (string page in new[] { "网络诊断", "游戏记录", "设置" })
+                    foreach (string page in new[] { "网络诊断", "设置" })
                     {
                         navigate.Invoke(main, new object[] { page });
                         Pump(40);
@@ -247,7 +192,7 @@ namespace SteamDirect
         }
 
         private static IEnumerable<Control> Descendants(Control root){foreach(Control child in root.Controls){yield return child;foreach(Control nested in Descendants(child))yield return nested;}}
-        private static void MainMatrix(HistoryMonitor monitor,string output)
+        private static void MainMatrix(string output)
         {
             // Keep the real WinForms synchronization context alive while the fixture pumps messages.
             using (var context = new ApplicationContext())
@@ -257,7 +202,7 @@ namespace SteamDirect
                 Exception failure = null;
                 dispatcher.BeginInvoke((Action)(() =>
                 {
-                    try { RunMainMatrix(monitor, output); }
+                    try { RunMainMatrix(output); }
                     catch (Exception error) { failure = error; }
                     finally { context.ExitThread(); }
                 }));
@@ -266,19 +211,19 @@ namespace SteamDirect
             }
         }
 
-        private static void RunMainMatrix(HistoryMonitor monitor, string output)
+        private static void RunMainMatrix(string output)
         {
             int[,] sizes = { {1280,800,96}, {1920,1080,96}, {1920,1080,120}, {1920,1080,144},
                 {1920,1080,168}, {1920,1080,192}, {2560,1440,120}, {1440,2560,120},
                 {3840,2160,168}, {3840,2160,192} };
             for (int index = 0; index < sizes.GetLength(0); index++) {
                 bool lightOverview = sizes[index,0] == 1920 && sizes[index,2] == 168;
-                using(var main=new MainWindow(false,monitor,new UserPreferences{NightMode=!lightOverview,ThemeColor=lightOverview?"#6750A4":AppTheme.DefaultAccent,NetworkRecording=false})){
+                using(var main=new MainWindow(false,new UserPreferences{NightMode=!lightOverview,ThemeColor=lightOverview?"#6750A4":AppTheme.DefaultAccent})){
                     main.ShowInTaskbar=false;main.FormBorderStyle=FormBorderStyle.None;main.StartPosition=FormStartPosition.Manual;main.Location=new Point(-24000,-24000);main.Show();
                     if (Environment.GetEnvironmentVariable("STEAMDIRECT_TEST_NATIVE_96") == "1")
                         Need(main.DeviceDpi == 96, "Fixture did not receive native 96-DPI metrics");
                     var navigate=typeof(MainWindow).GetMethod("NavigateTo",Private);var manager=Field(main,"pages");
-                    foreach(string page in new[]{"网络诊断","游戏记录","设置","概览"}){navigate.Invoke(main,new object[]{page});Pump(40);}
+                    foreach(string page in new[]{"网络诊断","设置","概览"}){navigate.Invoke(main,new object[]{page});Pump(40);}
                     var original=new Dictionary<Control,Font>();Collect(main,original);var owned=new List<Font>();
                     try{
                         int dpi=sizes[index,2];WindowEnvironment.LayoutDpi=dpi;float factor=dpi/(float)main.DeviceDpi;
@@ -286,21 +231,10 @@ namespace SteamDirect
                         main.Scale(new SizeF(factor,factor));foreach(var entry in original){var font=new Font(entry.Value.FontFamily,entry.Value.Size*factor,entry.Value.Style);owned.Add(font);entry.Key.Font=font;}
                         OffscreenGeometry.Resize(main,new Size(sizes[index,0]-80,sizes[index,1]-100));main.PerformLayout();
                         Need(main.ClientSize==new Size(sizes[index,0]-80,sizes[index,1]-100),"Requested desktop simulation geometry was constrained");
-                        foreach(string page in new[]{"概览","网络诊断","游戏记录","设置"}){
+                        foreach(string page in new[]{"概览","网络诊断","设置"}){
                             navigate.Invoke(main,new object[]{page});Pump(30);
                             if (page == "概览")
                             {
-                                var recent = (OverviewHistory)Field(main, "recentHistory");
-                                var viewport = (ContentViewport)recent.Parent.Parent;
-                                int inset = recent.Parent.Padding.Right;
-                                int rightGap = viewport.ClientSize.Width - recent.Right;
-                                Need(rightGap >= inset && rightGap <= inset + UiStyle.Scale(viewport, 14),
-                                    "Overview did not fill the available width: right=" + rightGap + ", inset=" + inset);
-                                var deadline = Stopwatch.StartNew();
-                                while (recent.RecordCount != 5 && deadline.ElapsedMilliseconds < 3000) Pump(20);
-                                Need(recent.RecordCount == 5, "Overview did not load its five latest records");
-                                Need(Descendants(recent).OfType<Label>().Any(label => label.Visible && label.Text.Contains("有异常")),
-                                    "Overview did not mark the session with an incident");
                                 var status = (Control)Field(main, "overviewStatus");
                                 foreach (var value in Descendants(status).OfType<Label>())
                                     Need(status.RectangleToScreen(status.ClientRectangle).Contains(value.RectangleToScreen(value.ClientRectangle)),
@@ -318,15 +252,6 @@ namespace SteamDirect
                                     Pump(UiStyle.StatusMotion * 2 + 30);
                                     Need(side.All(item => !((RoundedButton)item.Value).IconOnly && item.Value.Text == item.Key),
                                         "Expanding navigation did not restore the captions");
-                                    var open = typeof(MainWindow).GetMethod("OpenOverviewHistoryAsync", Private);
-                                    Await((Task)open.Invoke(main, new object[] { "fixture-2" }));
-                                    var history = (HistoryWindow)manager.GetType().GetProperty("ActivePage", Private).GetValue(manager, null);
-                                    var list = (ListView)Field(history, "records");
-                                    Need(list.SelectedItems.Count == 1 && ((HistorySession)list.SelectedItems[0].Tag).Id == "fixture-2",
-                                        "Opening an overview record did not select the requested session: " +
-                                        ((Label)Field(history, "status")).Text + " items=" + list.Items.Count +
-                                        " selected=" + string.Join(",", list.SelectedItems.Cast<ListViewItem>().Select(item => ((HistorySession)item.Tag).Id)));
-                                    navigate.Invoke(main, new object[] { "概览" });
                                 }
                             }
                             foreach (var control in Descendants(main))
@@ -386,58 +311,10 @@ namespace SteamDirect
                                     visible.Contains(buttonBounds), "GitHub action must fit as a compact, fully visible button after scrolling.");
                                 Capture(main, Path.Combine(output, "settings-about-" + sizes[index, 0] + "-" + dpi + ".png"));
                             }
-                            if (page == "游戏记录")
-                            {
-                                var records = (ListView)Field(active, "records");
-                                var report = (RichTextBox)Field(active, "overviewText");
-                                Need(records.Height >= UiStyle.Scale(records, 100), "History list collapsed");
-                                var advice = (Button)Field(active, "reportAdvice");
-                                if (advice.Enabled)
-                                {
-                                    advice.PerformClick();
-                                    Need(report.Visible && report.Height >= UiStyle.Scale(report, 80), "Expanded history advice collapsed");
-                                    advice.PerformClick();
-                                }
-                                if (sizes[index,0] == 1920 && dpi >= 168)
-                                {
-                                    var history = (HistoryWindow)active;
-                                    CaptureHistoryTabs(main, history, output, dpi);
-                                    var title = (Label)Field(history, "detailTitle");
-                                    var detail = (Button)Field(history, "detailData");
-                                    Need(detail.Visible && detail.Enabled && !title.Bounds.IntersectsWith(detail.Bounds),
-                                        "The selected history data action is unavailable or overlaps the game title.");
-                                    int measured = TextRenderer.MeasureText(title.Text, title.Font, new Size(title.Width, int.MaxValue),
-                                        TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
-                                    Need(measured <= title.Height, "Selected fixture title does not fit at DPI " + dpi +
-                                        ": width=" + title.Width + " height=" + title.Height + " required=" + measured);
-                                }
-                            }
                         }
-                        Console.WriteLine("PASS desktop simulation "+sizes[index,0]+"x"+sizes[index,1]+" dpi="+dpi+" four pages / recording off");
+                        Console.WriteLine("PASS desktop simulation "+sizes[index,0]+"x"+sizes[index,1]+" dpi="+dpi+" three pages");
                     }finally{main.Dispose();WindowEnvironment.LayoutDpi=0;foreach(var font in owned)font.Dispose();}
                 }
-            }
-        }
-        private static void CaptureHistoryTabs(MainWindow main, HistoryWindow history, string output, int dpi)
-        {
-            Await(Refresh(history));
-            var targets = new[] { (Control)Field(history, "networkChart"), (Control)Field(history, "incidentSummary"),
-                (Control)Field(history, "comparisonText") };
-            Control section = targets[2];
-            while (!(section is HistorySections)) section = section.Parent;
-            var buttons = (FlowLayoutPanel)Field(section, "navigation");
-            for (int index = 1; index <= targets.Length; index++)
-            {
-                ((Button)buttons.Controls[index]).PerformClick();
-                Pump(25);
-                var target = targets[index - 1];
-                var visible = target.RectangleToScreen(target.ClientRectangle);
-                for (Control parent = target.Parent; parent != null; parent = parent.Parent)
-                    visible.Intersect(parent.RectangleToScreen(parent.ClientRectangle));
-                Need(visible.Height >= UiStyle.Scale(main, 32) && visible.Width > 0,
-                    "History tab content was clipped: " + index + " dpi=" + dpi + " native=" + main.DeviceDpi +
-                    " visible=" + visible + " chart=" + target.Bounds + " tab=" + section.Bounds);
-                Capture(main, Path.Combine(output, "history-click-" + dpi + "-" + index + ".png"));
             }
         }
         private static void CheckCaption(Control control, string text, Rectangle bounds, string page, int dpi)

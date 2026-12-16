@@ -17,9 +17,9 @@ namespace SteamDirect
         internal static int Run()
         {
             using(var form=new DesktopForm{ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,Location=new Point(-24000,-24000),ClientSize=new Size(420,600)})
-            using(var list=new HistoryRecordList{View=View.Details,HeaderStyle=ColumnHeaderStyle.None})
+            using(var list=new ListView{View=View.Details,HeaderStyle=ColumnHeaderStyle.None})
             using(var frame=new NativeScrollFrame(list)){
-                list.Columns.Add("记录",300);list.SetRowHeight(120);for(int i=0;i<12;i++)list.Items.Add("第 "+i+" 场对局");
+                list.GetType().GetProperty("DoubleBuffered", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(list,true,null);list.Columns.Add("记录",300);for(int i=0;i<120;i++)list.Items.Add("第 "+i+" 行");
                 form.Controls.Add(frame);form.Show();Application.DoEvents();
                 using(var probe=new Probe(list.Handle)){
                     for(int i=0;i<20;i++){SendMessage(list.Handle,0x1014,IntPtr.Zero,new IntPtr(i%2==0?120:-120));list.Invalidate();list.Update();}

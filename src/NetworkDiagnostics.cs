@@ -367,8 +367,7 @@ namespace SteamDirect
             if (disposing && cancellation != null) cancellation.Cancel();
             base.Dispose(disposing);
         }
-        internal NetworkWindow(Action<string> saveLog, Func<IPEndPoint, Action<DiagnosticUpdate>, Action<string>, CancellationToken, NetworkEvidence> diagnose = null,
-            Action openHistory = null)
+        internal NetworkWindow(Action<string> saveLog, Func<IPEndPoint, Action<DiagnosticUpdate>, Action<string>, CancellationToken, NetworkEvidence> diagnose = null)
         {
             log = saveLog;
             this.diagnose = diagnose ?? NetworkDiagnostics.Run;
@@ -399,18 +398,9 @@ namespace SteamDirect
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, actionHeight));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
-            var heading = UiStyle.Grid(openHistory == null ? 1 : 2, 1);
+            var heading = UiStyle.Grid(1, 1);
             heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             heading.Controls.Add(UiStyle.Header("网络诊断", "Steam · CS2"), 0, 0);
-            if (openHistory != null)
-            {
-                heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 144));
-                var history = new RoundedButton { Text = "查看对局趋势", Dock = DockStyle.Top, Height = UiStyle.ButtonHeight, CaptionInset = UiStyle.Space8,
-                    Margin = new Padding(0, UiStyle.Space8, 0, 0) };
-                AppTheme.ActionButton(history, false);
-                history.Click += (sender, args) => openHistory();
-                heading.Controls.Add(history, 1, 0);
-            }
             root.Controls.Add(heading, 0, 0);
 
             root.Controls.Add(BuildStatusCards(), 0, 1);

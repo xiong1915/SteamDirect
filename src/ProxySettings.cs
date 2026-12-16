@@ -171,34 +171,6 @@ namespace SteamDirect
             return flags == 1 ? "未配置代理" : "未知";
         }
 
-        internal static string ObserveHistoryMode(bool tunnel, bool route, bool knownProxy)
-        {
-            if (tunnel) return "代理";
-            try
-            {
-                int flags = ReadConnFlags();
-                if ((flags & 6) != 0) return "代理";
-                foreach (string variable in ProxyVariableNames)
-                {
-                    foreach (var level in new[] { EnvironmentVariableTarget.Process, EnvironmentVariableTarget.User, EnvironmentVariableTarget.Machine })
-                        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(variable, level))) return "代理";
-                }
-                WinHttpProxyInfo info;
-                if (!WinHttpGetDefaultProxyConfiguration(out info)) return "未知";
-                try
-                {
-                    if (info.Proxy != IntPtr.Zero && !string.IsNullOrWhiteSpace(Marshal.PtrToStringUni(info.Proxy))) return "代理";
-                    return route && flags == 1 && !knownProxy && info.AccessType == 1 ? "直连" : "未知";
-                }
-                finally
-                {
-                    if (info.Proxy != IntPtr.Zero) GlobalFree(info.Proxy);
-                    if (info.ProxyBypass != IntPtr.Zero) GlobalFree(info.ProxyBypass);
-                }
-            }
-            catch (Exception) { return "未知"; }
-        }
-
         private static void CheckWinHttp()
         {
             WinHttpProxyInfo info;

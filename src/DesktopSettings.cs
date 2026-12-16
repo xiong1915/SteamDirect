@@ -23,7 +23,6 @@ namespace SteamDirect
         internal string LogDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SteamDirect", "Logs");
         internal bool ReduceMotion;
         internal bool WindowDiagnostics;
-        internal bool NetworkRecording = true;
         internal bool TrayEnabled = true;
         internal int RetentionDays = 7;
         internal bool NightMode = true;
@@ -37,7 +36,6 @@ namespace SteamDirect
             {
                 if (line.StartsWith("LogDirectory=", StringComparison.Ordinal)) { try { var value = line.Substring(13); if (Path.IsPathRooted(value)) result.LogDirectory = Path.GetFullPath(value); } catch (ArgumentException) { } catch (NotSupportedException) { } catch (PathTooLongException) { } }
                 bool diagnostic; if (line.StartsWith("WindowDiagnostics=", StringComparison.Ordinal) && bool.TryParse(line.Substring(18), out diagnostic)) result.WindowDiagnostics = diagnostic;
-                bool recording; if (line.StartsWith("NetworkRecording=", StringComparison.Ordinal) && bool.TryParse(line.Substring(17), out recording)) result.NetworkRecording = recording;
                 bool reduce; if (line.StartsWith("ReduceMotion=", StringComparison.Ordinal) && bool.TryParse(line.Substring(13), out reduce)) result.ReduceMotion = reduce;
                 bool tray;
                 int days;
@@ -51,7 +49,7 @@ namespace SteamDirect
             }
             return result;
         }
-        internal static void Save(string path, bool trayEnabled, int retentionDays, bool nightMode = false, string themeColor = AppTheme.DefaultAccent, string logDirectory = null, bool reduceMotion = false, bool windowDiagnostics = false, bool networkRecording = true)
+        internal static void Save(string path, bool trayEnabled, int retentionDays, bool nightMode = false, string themeColor = AppTheme.DefaultAccent, string logDirectory = null, bool reduceMotion = false, bool windowDiagnostics = false)
         {
             if (retentionDays < 1 || retentionDays > 365) throw new ArgumentOutOfRangeException("retentionDays");
             Color color;
@@ -62,7 +60,7 @@ namespace SteamDirect
             logDirectory = Path.GetFullPath(logDirectory);
             string stage = path + ".new-" + Guid.NewGuid().ToString("N");
             try { File.WriteAllLines(stage, new[] { "TrayEnabled=" + trayEnabled, "RetentionDays=" + retentionDays, "NightMode=" + nightMode,
-                "ThemeColor=" + AppTheme.ColorCode(color), "LogDirectory=" + (logDirectory ?? new UserPreferences().LogDirectory), "ReduceMotion=" + reduceMotion, "WindowDiagnostics=" + windowDiagnostics, "NetworkRecording=" + networkRecording }, Encoding.UTF8);
+                "ThemeColor=" + AppTheme.ColorCode(color), "LogDirectory=" + (logDirectory ?? new UserPreferences().LogDirectory), "ReduceMotion=" + reduceMotion, "WindowDiagnostics=" + windowDiagnostics }, Encoding.UTF8);
             if (File.Exists(path)) File.Replace(stage, path, null); else File.Move(stage, path); } finally { if (File.Exists(stage)) File.Delete(stage); }
         }
     }
@@ -143,7 +141,6 @@ namespace SteamDirect
                 tray.Checked = preferences.TrayEnabled; startup.Checked = autoStart;
                 night.Checked = preferences.NightMode; reduce.Checked = preferences.ReduceMotion;
                 diagnostic.Checked = preferences.WindowDiagnostics;
-                recording.Checked = preferences.NetworkRecording;
                 days.Value = Math.Max(days.Minimum, Math.Min(days.Maximum, preferences.RetentionDays));
                 if (colorCode.Text != preferences.ThemeColor) colorCode.Text = preferences.ThemeColor;
                 if (logDirectoryBox.Text != preferences.LogDirectory) logDirectoryBox.Text = preferences.LogDirectory;
@@ -159,9 +156,7 @@ namespace SteamDirect
         private readonly TextBox logDirectoryBox = new TextBox();
         private readonly CheckBox reduce = new ToggleSwitch();
         private readonly CheckBox diagnostic = new ToggleSwitch();
-        private readonly CheckBox recording = new ToggleSwitch();
         private readonly Button save = new RoundedButton();
-        internal bool RecordingEnabled { get { return recording.Checked; } }
         internal void SetSaving(bool value) { Enabled = !value; save.Enabled = !value; feedback.Text = value ? "正在应用设置…" : feedback.Text; }
         internal bool DiagnosticsEnabled { get { return diagnostic.Checked; } }
         internal string LogDirectory { get { return Path.GetFullPath(logDirectoryBox.Text.Trim()); } }
@@ -172,7 +167,7 @@ namespace SteamDirect
         internal bool NightMode { get { return night.Checked; } }
         internal int RetentionDays { get { return (int)days.Value; } }
         internal string ThemeColor { get { return colorCode.Text.Trim().ToUpperInvariant(); } }
-        internal SettingsWindow(bool trayEnabled, bool autoStart, int retentionDays, bool nightMode = false, string themeColor = AppTheme.DefaultAccent, string logDirectory = null, bool reduceMotion = false, bool windowDiagnostics = false, bool networkRecording = true)
+        internal SettingsWindow(bool trayEnabled, bool autoStart, int retentionDays, bool nightMode = false, string themeColor = AppTheme.DefaultAccent, string logDirectory = null, bool reduceMotion = false, bool windowDiagnostics = false)
         {
             SuspendLayout();
             Text = "设置";
@@ -198,9 +193,9 @@ namespace SteamDirect
             var viewport = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty };
             var cards = UiStyle.Grid(1, 5);
             cards.Dock = DockStyle.Top;
-            cards.Height = 596;
+            cards.Height = 564;
             cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            foreach (int height in new[] { 136, 108, 100, 168, 84 }) cards.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
+            foreach (int height in new[] { 136, 108, 68, 168, 84 }) cards.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             viewport.Controls.Add(cards);
             layout.Controls.Add(viewport, 0, 1);
 
@@ -224,12 +219,9 @@ namespace SteamDirect
             startup.Dock = DockStyle.Fill;
             behavior.Controls.Add(tray, 0, 0);
             behavior.Controls.Add(startup, 0, 1);
-            var monitoring = Section(cards, 2, "网络监控", UiStyle.ButtonHeight);
-            recording.Text = "自动记录游戏网络";
-            recording.AccessibleDescription = "关闭后停止扫描、探测和后台记录，保留已有历史。";
-            recording.Checked = networkRecording; recording.Dock = DockStyle.Fill; monitoring.Controls.Add(recording, 0, 0);
+            var monitoring = Section(cards, 2, "性能", UiStyle.ButtonHeight);
             diagnostic.Text = "窗口性能诊断"; diagnostic.Checked = windowDiagnostics;
-            diagnostic.Dock = DockStyle.Fill; monitoring.Controls.Add(diagnostic, 0, 1);
+            diagnostic.Dock = DockStyle.Fill; monitoring.Controls.Add(diagnostic, 0, 0);
 
             var logs = Section(cards, 3, "日志", UiStyle.ButtonHeight, UiStyle.ButtonHeight);
             logDirectoryBox.Text = logDirectory ?? LogStore.DirectoryPath;
