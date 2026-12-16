@@ -127,10 +127,9 @@ namespace SteamDirect
             Color fill = !Enabled ? AppTheme.Background(AppTheme.Page) :
                 amount <= .55F ? Motion.Blend(BackColor, hover, amount / .55F) : Motion.Blend(hover, down, (amount - .55F) / .45F);
             bool navigation = IsNavigation;
-            if ((navigation) && Enabled)
-                fill = Motion.Blend(navigation
-                    ? Motion.Blend(background, AppTheme.Background(AppTheme.Pill), selection.Current)
-                    : background, AppTheme.Hover, .6F * amount);
+            if (navigation && Enabled)
+                fill = Motion.Blend(Motion.Blend(background, AppTheme.Background(AppTheme.Pill), selection.Current),
+                    AppTheme.Hover, .6F * amount);
             if (TextOnly && Enabled && amount > 0)
                 fill = Motion.Blend(background, AppTheme.Hover, Math.Min(1F, amount / .55F));
             if (!TextOnly || Enabled && amount > 0)
@@ -146,13 +145,13 @@ namespace SteamDirect
                 using (var pen = new Pen(AppTheme.Text(AppTheme.Accent), 3 * scale))
                 {
                     pen.StartCap = pen.EndCap = LineCap.Round;
-                    e.Graphics.DrawLine(pen, 2 * scale, (Height - marker) / 2, 2 * scale, (Height + marker) / 2);
+                    e.Graphics.DrawLine(pen, 5 * scale, (Height - marker) / 2, 5 * scale, (Height + marker) / 2);
                 }
             }
             var bounds = CaptionBounds;
             Color textColor = !Enabled ? AppTheme.Text(AppTheme.Disabled) :
                 navigation
-                    ? Motion.Blend(AppTheme.Text(AppTheme.Muted), AppTheme.Text(AppTheme.Accent), selection.Current)
+                    ? Motion.Blend(AppTheme.Text(AppTheme.Muted), AppTheme.Text(AppTheme.Ink), selection.Current)
                     : ForeColor;
             var alignment = TextOnly ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter;
             if (Icon != UiIcon.None)

@@ -254,6 +254,9 @@ namespace SteamDirect
                 float initial = (float)progress.GetValue(toggle);
                 var sidebar = toggle.Parent.Parent.Parent;
                 int initialWidth = sidebar.Width;
+                host.BeginPreview(true);
+                var prepared = Field(host, "prepared");
+                Need(prepared != null && host.PreviewBounds.IsEmpty, "Press covered the live page.");
                 toggle.PerformClick();
                 Pump(50);
                 float fraction = (float)progress.GetValue(toggle);
@@ -262,6 +265,13 @@ namespace SteamDirect
                 int expanded = UiStyle.Scale(main, UiStyle.SidebarWidth);
                 Need(sidebar.Width > compact && sidebar.Width < expanded, "Sidebar edge jumped to its endpoint.");
                 Need(!host.PreviewBounds.IsEmpty && host.PreviewBounds != page.Bounds, "Content did not follow the rail.");
+                var snapshot = (Bitmap)Field(Field(host, "frame"), "image");
+                Need(ReferenceEquals(prepared, snapshot), "Click recaptured the prepared page.");
+                var colors = new HashSet<int>();
+                for (int y = 4; y < snapshot.Height; y += 19)
+                    for (int x = 4; x < snapshot.Width; x += 19)
+                        colors.Add(snapshot.GetPixel(x, y).ToArgb());
+                Need(colors.Count > 5, "Sidebar preview lost the page content.");
                 toggle.PerformClick();
                 Pump(390);
                 Need(Math.Abs((float)progress.GetValue(toggle) - initial) < .01F, "Reversed sidebar toggle did not settle.");

@@ -30,7 +30,23 @@ namespace SteamDirect
         private RailFrame frame;
         internal Rectangle PreviewBounds { get { return frame == null ? Rectangle.Empty : frame.Target; } }
 
-        internal void BeginPreview()
+        private Bitmap prepared;
+        private Control preparedPage;
+        private int preparedAt;
+        internal void ClearPrepared()
+        {
+            if (prepared != null) prepared.Dispose();
+            prepared = null;
+            preparedPage = null;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) ClearPrepared();
+            base.Dispose(disposing);
+        }
+
+        internal void BeginPreview(bool prepareOnly = false)
         {
             var page = ActivePage;
             if (frame != null || page == null || !page.Visible || !page.IsHandleCreated ||
@@ -38,8 +54,26 @@ namespace SteamDirect
             Bitmap image = null;
             try
             {
-                image = new Bitmap(page.Width, page.Height);
-                page.DrawToBitmap(image, new Rectangle(Point.Empty, page.Size));
+                if (preparedPage == page && prepared.Size == page.Size &&
+                    unchecked((uint)(Environment.TickCount - preparedAt)) < 350)
+                {
+                    image = prepared;
+                    prepared = null;
+                }
+                ClearPrepared();
+                if (image == null)
+                {
+                    image = new Bitmap(page.Width, page.Height, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+                    RenderPage(page, image);
+                }
+                if (prepareOnly)
+                {
+                    prepared = image;
+                    preparedPage = page;
+                    preparedAt = Environment.TickCount;
+                    image = null;
+                    return;
+                }
                 frame = new RailFrame(image) { BackColor = BackColor, Bounds = ClientRectangle, Target = page.Bounds };
                 image = null;
                 Controls.Add(frame);
@@ -51,6 +85,20 @@ namespace SteamDirect
             finally { if (image != null) image.Dispose(); }
         }
 
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr dc, IntPtr flags);
+
+        // Render straight into the reusable frame without DrawToBitmap's second full-size bitmap.
+        private static void RenderPage(Control page, Bitmap image)
+        {
+            const int Print = 0x0317, Client = 4, Background = 8, Children = 16;
+            using (var graphics = Graphics.FromImage(image))
+            {
+                IntPtr dc = graphics.GetHdc();
+                try { SendMessage(page.Handle, Print, dc, new IntPtr(Client | Background | Children)); }
+                finally { graphics.ReleaseHdc(dc); }
+            }
+        }
         internal void PreviewRail(int offset)
         {
             if (frame == null) return;
@@ -63,6 +111,7 @@ namespace SteamDirect
 
         internal void EndPreview()
         {
+            ClearPrepared();
             var old = frame;
             frame = null;
             if (old != null) old.Dispose();
@@ -81,7 +130,12 @@ namespace SteamDirect
             protected override void OnPaint(PaintEventArgs e)
             {
                 var g = e.Graphics;
-                g.Clear(BackColor);
+                g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+                using (var brush = new SolidBrush(BackColor))
+                {
+                    g.FillRectangle(brush, 0, 0, Target.Left, Height);
+                    g.FillRectangle(brush, Target.Right, 0, Width - Target.Right, Height);
+                }
                 if (Target.Size == image.Size) g.DrawImageUnscaled(image, Target.Location);
                 else
                 {

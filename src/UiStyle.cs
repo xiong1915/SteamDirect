@@ -5,7 +5,7 @@ using System.Windows.Forms;
 
 namespace SteamDirect
 {
-    internal enum UiIcon { None, Home, Network, Settings, External, Sidebar }
+    internal enum UiIcon { None, Home, Network, Settings, External, Sidebar, Connect }
 
     internal sealed class FluentTooltip : ToolTip
     {
@@ -330,6 +330,11 @@ namespace SteamDirect
             {
                 switch (icon)
                 {
+                    case UiIcon.Connect:
+                        graphics.DrawEllipse(pen, 2, 14, 6, 6);
+                        graphics.DrawEllipse(pen, 16, 4, 6, 6);
+                        graphics.DrawLine(pen, 7.5F, 15.3F, 16.5F, 8.7F);
+                        break;
                     case UiIcon.Home:
                         graphics.DrawLines(pen, new[] { new PointF(3, 11), new PointF(12, 3), new PointF(21, 11) });
                         graphics.DrawLines(pen, new[] { new PointF(6, 10), new PointF(6, 21), new PointF(18, 21), new PointF(18, 10) });

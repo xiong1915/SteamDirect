@@ -24,8 +24,8 @@ namespace SteamDirect
             {
                 ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F / values.Length));
                 var panel = UiStyle.Card(true);
-                panel.Padding = new Padding(UiStyle.Space12, UiStyle.Space4, UiStyle.Space12, UiStyle.Space4);
-                panel.Margin = new Padding(0, 0, i == values.Length - 1 ? 0 : UiStyle.Space8, UiStyle.Space8);
+                panel.Padding = new Padding(UiStyle.Space16, UiStyle.Space12, UiStyle.Space12, UiStyle.Space8);
+                panel.Margin = new Padding(0, 0, i == values.Length - 1 ? 0 : UiStyle.Space12, UiStyle.Space12);
                 Label note;
                 var metric = UiStyle.Metric(titles[i], icons[i], out values[i], out note, includeNote: false);
                 values[i].Text = "未检查";
@@ -60,7 +60,7 @@ namespace SteamDirect
                             string text = snapshot[i];
                             values[i].Text = text;
                             AppTheme.SetForeground(values[i], text == "代理已配置" || text == "已启用自动检测" || text == "无可用接口"
-                                ? AppTheme.Warning : AppTheme.Ink);
+                                ? AppTheme.Warning : text == "运行中" || text == "可用" ? AppTheme.Success : AppTheme.Ink);
                         }
                 }));
             }

@@ -171,7 +171,7 @@ namespace SteamDirect
             DoubleBuffered = true;
 
             BuildNavigation();
-            const int actionHeight = 104, metricsHeight = 68, maintenanceHeight = 132;
+            const int actionHeight = 116, metricsHeight = 88, maintenanceHeight = 144;
             int overviewHeight = UiStyle.HeaderHeight + actionHeight + metricsHeight + maintenanceHeight +
                 2 * UiStyle.ButtonHeight + UiStyle.PagePadding.Vertical;
             overviewStatus = new OverviewStatus();
@@ -190,16 +190,29 @@ namespace SteamDirect
             root.Controls.Add(UiStyle.Header("概览", "直连控制与本机状态"), 0, 0);
             var action = UiStyle.Card();
             action.Margin = new Padding(0, 0, 0, UiStyle.Space20);
-            var actionLayout = UiStyle.Grid(2, 2);
+            var actionLayout = UiStyle.Grid(3, 2);
+            actionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiStyle.Space40 + UiStyle.Space12));
             actionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             actionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 244));
             actionLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             actionLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            var symbol = new PictureBox { Dock = DockStyle.Fill, Margin = Padding.Empty, TabStop = false };
+            symbol.Paint += (sender, args) =>
+            {
+                int size = UiStyle.Scale(symbol, UiStyle.Space40);
+                var tile = new RectangleF(0, (symbol.Height - size) / 2F, size, size);
+                using (var path = UiStyle.RoundRect(tile, UiStyle.Scale(symbol, UiStyle.Space12)))
+                using (var brush = new SolidBrush(AppTheme.Background(AppTheme.Pill)))
+                    args.Graphics.FillPath(brush, path);
+                UiStyle.DrawIcon(args.Graphics, UiIcon.Connect, RectangleF.Inflate(tile, -size / 5F, -size / 5F), AppTheme.Text(AppTheme.Ink));
+            };
+            actionLayout.Controls.Add(symbol, 0, 0);
+            actionLayout.SetRowSpan(symbol, 2);
             actionLayout.Controls.Add(new Label
             {
                 Text = "Steam 直连", Dock = DockStyle.Fill, Margin = Padding.Empty, Font = UiStyle.SectionTitle,
                 ForeColor = AppTheme.Ink, TextAlign = ContentAlignment.MiddleLeft
-            }, 0, 0);
+            }, 1, 0);
             runButton.Text = "严格直连并重启 Steam";
             runButton.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             runButton.Height = UiStyle.LargeButtonHeight;
@@ -209,16 +222,17 @@ namespace SteamDirect
             AppTheme.ActionButton(runButton, true);
             runButton.Font = UiStyle.Button;
             runButton.Click += async (sender, args) => await RunAsync();
-            actionLayout.Controls.Add(runButton, 1, 0);
+            actionLayout.Controls.Add(runButton, 2, 0);
             actionLayout.SetRowSpan(runButton, 2);
 
-            elapsedLabel.Text = "";
+            elapsedLabel.Visible = false;
+            elapsedLabel.TextChanged += (sender, args) => elapsedLabel.Visible = elapsedLabel.Text.Length != 0;
             elapsedLabel.ForeColor = AppTheme.Muted;
             elapsedLabel.Font = UiStyle.Caption;
             elapsedLabel.Dock = DockStyle.Fill;
             elapsedLabel.Margin = Padding.Empty;
             elapsedLabel.AutoSize = true;
-            actionLayout.Controls.Add(elapsedLabel, 0, 1);
+            actionLayout.Controls.Add(elapsedLabel, 1, 1);
             action.Controls.Add(actionLayout);
             root.Controls.Add(action, 0, 1);
             root.Controls.Add(overviewStatus, 0, 2);
@@ -520,6 +534,15 @@ namespace SteamDirect
                 fitRail();
             };
             hints.SetToolTip(toggle, toggle.AccessibleName);
+            toggle.MouseDown += (sender, args) =>
+            {
+                if (args.Button == MouseButtons.Left && Motion.Allowed) pageHost.BeginPreview(true);
+            };
+            toggle.MouseUp += (sender, args) => pageHost.ClearPrepared();
+            toggle.MouseCaptureChanged += (sender, args) =>
+            {
+                if (!toggle.Capture) pageHost.ClearPrepared();
+            };
             toggle.Click += (sender, args) =>
             {
                 sidebarCollapsed = !sidebarCollapsed;
