@@ -117,7 +117,7 @@ namespace SteamDirect
         private readonly Button logButton = new RoundedButton();
         private readonly Button flowToggle, logToggle;
         private readonly CleanupPanel cleanupPanel;
-        private readonly TextBox logBox = new TextBox();
+        private readonly DpiLogBox logBox = new DpiLogBox();
         private readonly OperationLog journal;
         private bool running;
         internal bool DirectConnectRunning { get { return running; } }
@@ -174,7 +174,7 @@ namespace SteamDirect
             DoubleBuffered = true;
 
             BuildNavigation();
-            const int actionHeight = 152, metricsHeight = 68, maintenanceHeight = 132;
+            const int actionHeight = 104, metricsHeight = 68, maintenanceHeight = 132;
             int overviewHeight = UiStyle.HeaderHeight + actionHeight + metricsHeight + maintenanceHeight +
                 2 * UiStyle.ButtonHeight + UiStyle.PagePadding.Vertical;
             recentHistory = new OverviewHistory(OpenOverviewHistoryAsync);
@@ -194,32 +194,35 @@ namespace SteamDirect
             root.Controls.Add(UiStyle.Header("概览", "直连控制与本机状态"), 0, 0);
             var action = UiStyle.Card();
             action.Margin = new Padding(0, 0, 0, UiStyle.Space20);
-            var actionLayout = UiStyle.Grid(1, 3);
+            var actionLayout = UiStyle.Grid(2, 2);
             actionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            actionLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.Space32));
-            actionLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.LargeButtonHeight));
+            actionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 244));
             actionLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            actionLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             actionLayout.Controls.Add(new Label
             {
                 Text = "Steam 直连", Dock = DockStyle.Fill, Margin = Padding.Empty, Font = UiStyle.SectionTitle,
                 ForeColor = AppTheme.Ink, TextAlign = ContentAlignment.MiddleLeft
             }, 0, 0);
             runButton.Text = "严格直连并重启 Steam";
-            runButton.Dock = DockStyle.Left;
+            runButton.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            runButton.Height = UiStyle.LargeButtonHeight;
             runButton.MinimumSize = new Size(224, UiStyle.ButtonHeight);
             runButton.Width = 244;
             runButton.Margin = Padding.Empty;
             AppTheme.ActionButton(runButton, true);
             runButton.Font = UiStyle.Button;
             runButton.Click += async (sender, args) => await RunAsync();
-            actionLayout.Controls.Add(runButton, 0, 1);
+            actionLayout.Controls.Add(runButton, 1, 0);
+            actionLayout.SetRowSpan(runButton, 2);
 
             elapsedLabel.Text = "";
             elapsedLabel.ForeColor = AppTheme.Muted;
             elapsedLabel.Font = UiStyle.Caption;
             elapsedLabel.Dock = DockStyle.Fill;
             elapsedLabel.Margin = Padding.Empty;
-            actionLayout.Controls.Add(elapsedLabel, 0, 2);
+            elapsedLabel.AutoSize = true;
+            actionLayout.Controls.Add(elapsedLabel, 0, 1);
             action.Controls.Add(actionLayout);
             root.Controls.Add(action, 0, 1);
             root.Controls.Add(overviewStatus, 0, 2);
@@ -313,6 +316,8 @@ namespace SteamDirect
                 finally { if (!IsDisposed && !Disposing) logButton.Enabled = !running; }
             };
 
+            Shown += (sender, args) => logBox.SyncFont();
+            DpiChanged += (sender, args) => logBox.SyncFont();
             logBox.Dock = DockStyle.Fill;
             logBox.Multiline = true;
             logBox.ReadOnly = true;
@@ -483,12 +488,21 @@ namespace SteamDirect
                 if (sidebar.Width != width)
                 {
                     SuspendLayout();
-                    try { sidebar.Width = width; }
+                    try
+                    {
+                        sidebar.Width = width;
+                        foreach (RoundedButton link in navigation.Values)
+                            if (link.SelectedNavigation || link.Focused) link.Invalidate();
+                    }
                     finally { ResumeLayout(false); }
                 }
-                pageHost.RailOffset = width - compact;
-                pageHost.TargetRailOffset = appliedCollapse ? 0 : expanded - compact;
-                pageHost.FitPage(pageHost.ActivePage);
+                int targetOffset = appliedCollapse ? 0 : expanded - compact;
+                if (pageHost.RailOffset != width - compact || pageHost.TargetRailOffset != targetOffset)
+                {
+                    pageHost.RailOffset = width - compact;
+                    pageHost.TargetRailOffset = targetOffset;
+                    pageHost.FitPage(pageHost.ActivePage);
+                }
                 toggle.SidebarProgress = progress;
                 toggle.Invalidate();
                 if (progress == 0F || progress == 1F) alignFooter();
@@ -853,7 +867,7 @@ namespace SteamDirect
                 runButton.Enabled = true;
                 logButton.Enabled = true;
                 cleanupPanel.AllowCleanup(true);
-                runButton.Text = "严格直连并重启 Steam  →";
+                runButton.Text = "严格直连并重启 Steam";
                 overviewStatus.RequestRefresh();
             }
         }

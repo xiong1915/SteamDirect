@@ -5,6 +5,52 @@ using System.Windows.Forms;
 
 namespace SteamDirect
 {
+    internal sealed class DpiLogBox : TextBox
+    {
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr font, IntPtr redraw);
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr handle);
+        private IntPtr nativeFont;
+        private int fontDpi;
+
+        internal void SyncFont()
+        {
+            if (!IsHandleCreated || Parent == null) return;
+            int dpi = UiStyle.Dpi(this);
+            if (nativeFont != IntPtr.Zero && fontDpi == dpi &&
+                SendMessage(Handle, 0x31, IntPtr.Zero, IntPtr.Zero) == nativeFont) return;
+            using (var pixels = new Font(Font.FontFamily, UiStyle.Body.SizeInPoints * dpi / 72F,
+                Font.Style, GraphicsUnit.Pixel))
+            {
+                IntPtr next = pixels.ToHfont();
+                SendMessage(Handle, 0x30, next, new IntPtr(1));
+                if (nativeFont != IntPtr.Zero) DeleteObject(nativeFont);
+                nativeFont = next;
+                fontDpi = dpi;
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            SyncFont();
+        }
+
+        protected override void OnDpiChangedAfterParent(EventArgs e)
+        {
+            base.OnDpiChangedAfterParent(e);
+            SyncFont();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (nativeFont != IntPtr.Zero) DeleteObject(nativeFont);
+            nativeFont = IntPtr.Zero;
+        }
+    }
+
     // Retain the native combo's keyboard, IME, selection and accessibility implementation.
     internal sealed class DarkComboBox : ComboBox
     {

@@ -118,6 +118,11 @@ namespace SteamDirect
             float scale = UiStyle.Dpi(this) / 96F;
             float radius = Math.Min(CornerRadius * scale, (Math.Min(Width, Height) - 1) / 2f);
             var box = new RectangleF(.5f, .5f, Width - 1, Height - 1);
+            if (IsNavigation && Parent != null && Parent.Parent != null)
+            {
+                var rail = Parent.Parent;
+                box.Width = Math.Max(1, Math.Min(Width, rail.Width - rail.Padding.Horizontal) - 1);
+            }
             Color hover = FlatAppearance.MouseOverBackColor.A == 0 ? BackColor : FlatAppearance.MouseOverBackColor;
             Color down = FlatAppearance.MouseDownBackColor.A == 0 ? hover : FlatAppearance.MouseDownBackColor;
             float amount = interaction.Current;
@@ -139,6 +144,15 @@ namespace SteamDirect
                         using (var outline = new Pen(AppTheme.Edge)) e.Graphics.DrawPath(outline, path);
                 }
             }
+            if (navigation && selection.Current > 0F)
+            {
+                float marker = Height * .48F * selection.Current;
+                using (var pen = new Pen(AppTheme.Text(AppTheme.Accent), 3 * scale))
+                {
+                    pen.StartCap = pen.EndCap = LineCap.Round;
+                    e.Graphics.DrawLine(pen, 2 * scale, (Height - marker) / 2, 2 * scale, (Height + marker) / 2);
+                }
+            }
             var bounds = CaptionBounds;
             Color textColor = !Enabled ? AppTheme.Text(AppTheme.Disabled) :
                 navigation || HorizontalIndicator
@@ -152,7 +166,7 @@ namespace SteamDirect
                 UiStyle.DrawIcon(e.Graphics, Icon, new RectangleF(left, (Height - size) / 2, size, size), textColor, SidebarProgress);
                 alignment = TextFormatFlags.Left;
             }
-            if (!IconOnly || navigation)
+            if (!IconOnly || navigation && box.Width > bounds.Left)
                 TextRenderer.DrawText(e.Graphics, Text, Font, bounds, textColor,
                     alignment | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | CaptionFlags);
             if (HorizontalIndicator && selection.Current > 0 && Width > 8 && Height > 8)
