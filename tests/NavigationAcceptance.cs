@@ -268,6 +268,9 @@ namespace SteamDirect
                 Console.WriteLine("SIDEBAR local animation passed intermediate state and reversal.");
             }
             Point anchor = toggle.PointToScreen(Point.Empty);
+            int moves = 0;
+            EventHandler moved = (sender, args) => moves++;
+            page.LocationChanged += moved;
             int resizes = 0;
             EventHandler resized = (sender, args) => resizes++;
             page.SizeChanged += resized;
@@ -288,13 +291,14 @@ namespace SteamDirect
                     Need(toggle.PointToScreen(Point.Empty) == anchor, "Sidebar toggle moved with the page");
                     Need(page.Bounds == host.PageBounds, "Sidebar toggle did not fit the active page");
                     bool compact = (float)progress.GetValue(toggle) == 1F;
-                    Need(compact == (host.RailOffset == 0) && host.RailOffset == host.TargetRailOffset, "Sidebar reserved the wrong width");
+                    Need(compact == (host.RailOffset == 0) && host.RailOffset == (compact ? 0 : UiStyle.Scale(main, UiStyle.SidebarWidth) - UiStyle.Scale(main, UiStyle.CollapsedSidebarWidth)), "Sidebar reserved the wrong width");
                     Need(toggle.Parent.Controls.OfType<PictureBox>().Single().Visible == !compact, "Compact sidebar exposed part of the mascot");
                 }
             }
-            finally { page.SizeChanged -= resized; }
+            finally { page.SizeChanged -= resized; page.LocationChanged -= moved; }
             Console.WriteLine("SIDEBAR page=" + name + " n=12 mean_ms=" + (elapsed / 12).ToString("F3") +
-                " page_resizes=" + resizes);
+                " page_resizes=" + resizes + " page_moves=" + moves);
+            Need(moves <= 12, "Sidebar moved the live page during animation");
             Need(resizes <= 12, "Sidebar animation resized the active page more than once per toggle");
         }
 

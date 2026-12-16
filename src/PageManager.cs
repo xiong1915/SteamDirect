@@ -17,13 +17,13 @@ namespace SteamDirect
     internal sealed class PageHost : Panel
     {
         internal Control ActivePage;
-        internal int RailOffset, TargetRailOffset;
+        internal int RailOffset;
         internal System.Drawing.Rectangle PageBounds
         {
             get
             {
                 var area = DisplayRectangle;
-                int width = Math.Min(Math.Max(0, area.Width - TargetRailOffset), UiStyle.Scale(this, 1160));
+                int width = Math.Min(Math.Max(0, area.Width - RailOffset), UiStyle.Scale(this, 1160));
                 int left = RailOffset + Math.Max(0, area.Width - RailOffset - width) / 2;
                 return new System.Drawing.Rectangle(area.X + left, area.Y, width, area.Height);
             }

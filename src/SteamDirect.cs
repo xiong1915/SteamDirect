@@ -454,7 +454,7 @@ namespace SteamDirect
             footer.Controls.Add(operationResult);
             shell.Controls.Add(footer, 1, 1);
 
-            Action alignFooter = () => footer.Padding = new Padding(pageHost.TargetRailOffset + UiStyle.Scale(shell, UiStyle.Space24),
+            Action alignFooter = () => footer.Padding = new Padding(pageHost.RailOffset + UiStyle.Scale(shell, UiStyle.Space24),
                 footer.Padding.Top, footer.Padding.Right, 0);
             var hints = new FluentTooltip();
             sidebar.Disposed += (sender, args) => hints.Dispose();
@@ -478,16 +478,19 @@ namespace SteamDirect
                     }
                     finally { ResumeLayout(false); }
                 }
-                int targetOffset = appliedCollapse ? 0 : expanded - compact;
-                if (pageHost.RailOffset != width - compact || pageHost.TargetRailOffset != targetOffset)
-                {
-                    pageHost.RailOffset = width - compact;
-                    pageHost.TargetRailOffset = targetOffset;
-                    pageHost.FitPage(pageHost.ActivePage);
-                }
                 toggle.SidebarProgress = progress;
                 toggle.Invalidate();
-                if (progress == 0F || progress == 1F) alignFooter();
+
+                // Keep native child windows stationary until the rail reaches its destination.
+                if (progress != (appliedCollapse ? 1F : 0F)) return;
+                int offset = width - compact;
+                if (pageHost.RailOffset == offset) return;
+                using (new RedrawBatch(pageHost))
+                {
+                    pageHost.RailOffset = offset;
+                    pageHost.FitPage(pageHost.ActivePage);
+                    alignFooter();
+                }
             });
             Action updateRail = () =>
             {
@@ -509,7 +512,7 @@ namespace SteamDirect
                 int reserve = UiStyle.Scale(shell, UiStyle.CollapsedSidebarWidth);
                 if (shell.ColumnStyles[0].Width != reserve) shell.ColumnStyles[0].Width = reserve;
                 sidebar.Width = UiStyle.Scale(shell, appliedCollapse ? UiStyle.CollapsedSidebarWidth : UiStyle.SidebarWidth);
-                pageHost.RailOffset = pageHost.TargetRailOffset = sidebar.Width - reserve;
+                pageHost.RailOffset = sidebar.Width - reserve;
                 alignFooter();
                 pageHost.FitPage(pageHost.ActivePage);
                 sidebar.Height = shell.Height;
