@@ -43,6 +43,7 @@ namespace SteamDirect
             System.Windows.Forms.Application.SetUnhandledExceptionMode(System.Windows.Forms.UnhandledExceptionMode.ThrowException);
             WindowEnvironment.OffscreenTests = true;
             Check("proxy backup and fault injection", ProxyRecovery);
+            Check("proxy cleanup and verification", ProxyCleanupAndVerification);
             Check("strict diagnostic input", Parsing);
             Check("settings corruption and atomic save", Settings);
             foreach (var type in typeof(CoreTests).Assembly.GetTypes())
@@ -173,6 +174,36 @@ namespace SteamDirect
                 File.WriteAllText(path, "<!DOCTYPE ProxyBackup [<!ENTITY x SYSTEM 'file:///invalid'>]><ProxyBackup Version='1'>&x;</ProxyBackup>");
                 Throws<System.Xml.XmlException>(() => ProxySnapshot.Load(path), "DTD accepted in recovery file");
             });
+        }
+        private static void ProxyCleanupAndVerification()
+        {
+            ProxySettings.ValidateWinInetDirect(new ProxySnapshot { Flags = 1, Server = "", Bypass = "", AutoConfigUrl = "" });
+            Throws<InvalidOperationException>(() => ProxySettings.ValidateWinInetDirect(null), "null WinINet snapshot accepted");
+            Throws<InvalidOperationException>(() => ProxySettings.ValidateWinInetDirect(new ProxySnapshot { Flags = 3, Server = "", AutoConfigUrl = "" }), "non-direct WinINet flags accepted");
+            Throws<InvalidOperationException>(() => ProxySettings.ValidateWinInetDirect(new ProxySnapshot { Flags = 1, Server = "127.0.0.1:7890", AutoConfigUrl = "" }), "residual WinINet Server accepted");
+            Throws<InvalidOperationException>(() => ProxySettings.ValidateWinInetDirect(new ProxySnapshot { Flags = 1, Server = "", AutoConfigUrl = "http://127.0.0.1:9090/pac" }), "residual WinINet AutoConfigUrl accepted");
+
+            var pacSnapshot = new ProxySnapshot { Flags = 4, AutoConfigUrl = "http://127.0.0.1:9090/proxy.pac" };
+            var pacPorts = ProxySettings.LocalPorts(pacSnapshot);
+            Need(pacPorts.SetEquals(new[] { 9090 }), "local PAC port not extracted");
+            var remotePacSnapshot = new ProxySnapshot { Flags = 4, AutoConfigUrl = "https://example.com:8443/proxy.pac" };
+            Need(ProxySettings.LocalPorts(remotePacSnapshot).Count == 0, "remote PAC port mistakenly added to local ports");
+
+            foreach (int port in new[] { 7897, 10808, 10809, 9090 })
+            {
+                var listeners = new[] { new IPEndPoint(IPAddress.Loopback, port) };
+                Throws<InvalidOperationException>(() => ProxySettings.ValidateListeners(listeners, pacPorts),
+                    "expected proxy listener port was not blocked: " + port);
+            }
+            ProxySettings.ValidateListeners(new[] { new IPEndPoint(IPAddress.Loopback, 443) }, pacPorts);
+
+            foreach (string component in new[] { "clash-nyanpasu", "hiddify", "sing-box", "karing", "clash_verge_rev" })
+                Need(ProxySettings.IsProxyComponent(component), "proxy component not recognized: " + component);
+            foreach (string nonProxy in new[] { "FlClashHelperService", "notepad", "node", "chrome", "steam" })
+                Need(!ProxySettings.IsProxyComponent(nonProxy), "non-proxy or helper service misclassified: " + nonProxy);
+
+            Throws<InvalidOperationException>(() => ProxySettings.ValidateAdvancedProxy("unrecognized output"), "unrecognized WinHTTP advproxy output accepted");
+            Need(ProxySettings.VerificationScopeSummary.Contains("不保证识别所有未知"), "verification scope summary must state unknown proxy limitation");
         }
         private static void Parsing()
         {

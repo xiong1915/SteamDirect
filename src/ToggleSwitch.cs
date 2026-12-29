@@ -8,9 +8,11 @@ namespace SteamDirect
     internal sealed class ToggleSwitch : CheckBox
     {
         private readonly Motion.Value position;
+        private readonly Motion.Value hover;
         internal ToggleSwitch()
         {
             position = new Motion.Value(this, Checked ? 1F : 0F, InvalidateTrack);
+            hover = new Motion.Value(this, 0F, InvalidateTrack);
             Cursor = Cursors.Hand;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
@@ -19,48 +21,90 @@ namespace SteamDirect
         protected override void OnCheckedChanged(EventArgs e)
         {
             base.OnCheckedChanged(e);
-            if (position != null) position.SpringTo(Checked ? 1F : 0F, 200);
+            if (position != null) position.SpringTo(Checked ? 1F : 0F, 190);
         }
-        protected override void Dispose(bool disposing) { if (disposing && position != null) position.Dispose(); base.Dispose(disposing); }
+        protected override void OnMouseEnter(EventArgs e) { hover.SpringTo(1F, UiStyle.ButtonMotion); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover.SpringTo(0F, UiStyle.ButtonMotion); base.OnMouseLeave(e); }
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            base.OnEnabledChanged(e);
+            if (!Enabled && hover != null) hover.Set(0F);
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (position != null) position.Dispose();
+                if (hover != null) hover.Dispose();
+            }
+            base.Dispose(disposing);
+        }
         private RectangleF TrackBounds()
         {
             float scale = UiStyle.Dpi(this) / 96F;
-            float width = 36 * scale, height = 20 * scale;
-            return new RectangleF(Math.Max(0, Width - width - 4 * scale), (Height - height) / 2, width, height);
+            float width = 38 * scale, height = 22 * scale;
+            return new RectangleF(Math.Max(0, Width - width - 2 * scale), (Height - height) / 2F, width, height);
         }
 
         private void InvalidateTrack()
         {
-            Invalidate(Rectangle.Inflate(Rectangle.Ceiling(TrackBounds()), 2, 2));
+            Invalidate(Rectangle.Inflate(Rectangle.Ceiling(TrackBounds()), 4, 4));
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            using (var surface = new SolidBrush(BackColor)) e.Graphics.FillRectangle(surface, e.ClipRectangle);
+            Color surface = UiStyle.ParentSurface(this);
+            using (var background = new SolidBrush(surface)) e.Graphics.FillRectangle(background, e.ClipRectangle);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            float scale = UiStyle.Dpi(this) / 96f;
+            float scale = UiStyle.Dpi(this) / 96F;
             var bounds = TrackBounds();
             float width = bounds.Width, height = bounds.Height, top = bounds.Y, left = bounds.X;
             float travel = Math.Max(0F, Math.Min(1F, position.Current));
-            Color track = Motion.Blend(AppTheme.Edge, AppTheme.Text(AppTheme.Accent), Enabled ? travel : 0);
+
+            // macOS Sequoia Switch: rgba(120,120,128,0.36) off track blended cleanly onto surface.
+            Color offTrack = AppTheme.BlendColor(surface, Color.FromArgb(120, 120, 128), .36);
+            Color onTrack = AppTheme.Background(AppTheme.Accent);
+            Color track = !Enabled ? AppTheme.DisabledSurface : Motion.Blend(offTrack, onTrack, travel);
+            if (Enabled && hover.Current > 0F)
+                track = Motion.Blend(track, AppTheme.IsDark ? Color.White : Color.Black, .08F * hover.Current);
+            using (var path = UiStyle.RoundRect(bounds, height / 2F))
             using (var brush = new SolidBrush(track))
-            using (var path = new GraphicsPath())
-            {
-                path.AddArc(left, top, height, height, 90, 180);
-                path.AddArc(left + width - height, top, height, height, 270, 180);
-                path.CloseFigure();
                 e.Graphics.FillPath(brush, path);
+
+            // 18x18 crisp white thumb with soft downward drop shadow (0 1px 3px rgba(0,0,0,0.35)).
+            float inset = 2 * scale;
+            float thumb = height - inset * 2;
+            float thumbX = left + inset + (width - thumb - inset * 2) * travel;
+            var thumbRect = new RectangleF(thumbX, top + inset, thumb, thumb);
+            if (Enabled)
+            {
+                var shadowOuter = new RectangleF(thumbRect.X - .4F * scale, thumbRect.Y + 1.2F * scale, thumbRect.Width + .8F * scale, thumbRect.Height + .8F * scale);
+                using (var shadow = new SolidBrush(Color.FromArgb(AppTheme.IsDark ? 65 : 32, 0, 0, 0)))
+                    e.Graphics.FillEllipse(shadow, shadowOuter);
+                var shadowInner = new RectangleF(thumbRect.X, thumbRect.Y + 1F * scale, thumbRect.Width, thumbRect.Height);
+                using (var shadow = new SolidBrush(Color.FromArgb(AppTheme.IsDark ? 90 : 48, 0, 0, 0)))
+                    e.Graphics.FillEllipse(shadow, shadowInner);
             }
-            float thumb = 14 * scale;
-            using (var brush = new SolidBrush(Motion.Blend(AppTheme.Text(AppTheme.Muted), AppTheme.AccentForeground, travel)))
-                e.Graphics.FillEllipse(brush, left + (3 + (36 - 14 - 6) * travel) * scale, top + 3 * scale, thumb, thumb);
-            var textBounds = Rectangle.FromLTRB(0, 0, Math.Max(0, (int)(left - 12 * scale)), Height);
-            if (e.ClipRectangle.IntersectsWith(textBounds))
-                TextRenderer.DrawText(e.Graphics, Text, Font, textBounds,
-                Enabled ? ForeColor : AppTheme.Text(AppTheme.Muted),
-                TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+            Color thumbColor = Enabled ? Color.White : AppTheme.BlendColor(surface, Color.White, .55);
+            using (var brush = new SolidBrush(thumbColor)) e.Graphics.FillEllipse(brush, thumbRect);
+            using (var rim = new Pen(Color.FromArgb(AppTheme.IsDark ? 36 : 24, 0, 0, 0), Math.Max(.75F, scale * .6F)))
+                e.Graphics.DrawEllipse(rim, thumbRect);
+
+            if (!string.IsNullOrEmpty(Text))
+            {
+                var textBounds = Rectangle.FromLTRB(0, 0, Math.Max(0, (int)(left - 12 * scale)), Height);
+                if (e.ClipRectangle.IntersectsWith(textBounds))
+                    TextRenderer.DrawText(e.Graphics, Text, Font, textBounds,
+                        Enabled ? ForeColor : AppTheme.Text(AppTheme.Muted),
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+            }
             if (Focused && ShowFocusCues)
-                ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -2, -2), ForeColor, BackColor);
+            {
+                var ring = RectangleF.Inflate(bounds, 2 * scale, 2 * scale);
+                using (var path = UiStyle.RoundRect(ring, ring.Height / 2F))
+                using (var pen = new Pen(AppTheme.Focus, Math.Max(1.5F, 1.6F * scale)))
+                    e.Graphics.DrawPath(pen, path);
+            }
         }
     }
 }

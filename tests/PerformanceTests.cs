@@ -53,7 +53,7 @@ namespace SteamDirect
                     view.SetSaving(false);Need(view.Enabled,"Settings did not recover after save");
                 }
                 Need(UiStyle.SmallRadius == 6 && UiStyle.ControlRadius == 8 && UiStyle.CardRadius == 12 &&
-                    UiStyle.DialogRadius == 16 && UiStyle.NavigationRadius == UiStyle.ControlRadius, "Fluent radius tokens changed");
+                    UiStyle.DialogRadius == 14 && UiStyle.NavigationRadius == UiStyle.ControlRadius, "macOS concentric radius tokens changed");
                 Need(SteamGameDiscovery.IsCounterStrike("CS2.EXE")&&SteamGameDiscovery.IsCounterStrike("csgo.exe")&&!SteamGameDiscovery.IsCounterStrike("cs2-helper.exe"),"Counter-Strike guard must not rely only on Steam's registry flag");
                 using(var form=new ResizeForm{StartPosition=FormStartPosition.Manual,Location=new Point(-24000,-24000),ShowInTaskbar=false,ClientSize=new Size(1000,700)})
                 using(var host=new PageHost())using(var overview=new Panel()){
@@ -63,7 +63,7 @@ namespace SteamDirect
                         int hiddenLayouts=0;a.Layout+=(s,e)=>hiddenLayouts++;Rectangle old=a.Bounds;
                         for(int i=0;i<50;i++){host.Size=new Size(700+i,450+i);host.PerformLayout();}
                         Need(a.Bounds==old&&hiddenLayouts==0,"Resizing laid out hidden cached page");
-                        Need(b.Bounds==host.DisplayRectangle,"Active page failed to follow host bounds");
+                        Need(b.Bounds==host.PageBounds,"Active page failed to follow host bounds");
                         int layouts=0;form.Layout+=(s,e)=>layouts++;form.BeginDrag();
                         for(int i=0;i<50;i++)
                         {

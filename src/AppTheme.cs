@@ -8,40 +8,84 @@ namespace SteamDirect
 {
     internal static class AppTheme
     {
-        internal const string DefaultAccent = "#D1D5DB";
-        private static readonly Color DefaultAccentColor = Color.FromArgb(0xD1, 0xD5, 0xDB);
+        internal const string DefaultAccent = "#007AFF";
+        internal static readonly string[] AccentPresets = {
+            "#007AFF", "#30D158", "#5E5CE6", "#BF5AF2", "#FF9F0A", "#FF375F"
+        };
+        private static readonly Color DefaultAccentColor = Color.FromArgb(0x00, 0x7A, 0xFF);
+        private static readonly Color DarkDefaultAccent = Color.FromArgb(0x0A, 0x84, 0xFF);
+        private static readonly Color ApplePrimaryBlue = Color.FromArgb(0x00, 0x71, 0xE3);
         internal static bool IsDark = true;
-        internal static readonly Color Page = Color.FromArgb(246, 247, 249);
-        internal static readonly Color Ink = Color.FromArgb(29, 33, 41);
-        internal static readonly Color Muted = Color.FromArgb(99, 108, 122);
+
+        // Distinct semantic color keys mapped to macOS Sequoia light/dark tokens.
+        internal static readonly Color Page = Color.FromArgb(0xF5, 0xF5, 0xF7);
+        internal static readonly Color Ink = Color.FromArgb(0x1D, 0x1D, 0x1F);
+        internal static readonly Color Muted = Color.FromArgb(0x6E, 0x6E, 0x73);
         internal static readonly Color Accent = DefaultAccentColor;
-        internal static readonly Color Pill = Color.FromArgb(234, 235, 240);
+        internal static readonly Color Pill = Color.FromArgb(0xE5, 0xE5, 0xEA);
         internal static readonly Color Surface = Color.White;
-        internal static readonly Color InputSurface = Color.FromArgb(242, 244, 247);
-        internal static readonly Color ElevatedSurface = Color.FromArgb(236, 239, 243);
-        internal static readonly Color Rail = Color.FromArgb(231, 234, 239);
-        internal static readonly Color Success = Color.FromArgb(24, 137, 110);
-        internal static readonly Color Warning = Color.FromArgb(184, 102, 24);
-        internal static readonly Color Error = Color.FromArgb(191, 72, 57);
+        internal static readonly Color InputSurface = Color.FromArgb(0xF2, 0xF2, 0xF7);
+        internal static readonly Color ElevatedSurface = Color.FromArgb(0xEC, 0xEC, 0xF1);
+        internal static readonly Color Rail = Color.FromArgb(0xEF, 0xEF, 0xF4);
+        internal static readonly Color Success = Color.FromArgb(0x28, 0xCD, 0x41);
+        internal static readonly Color Warning = Color.FromArgb(0xFF, 0x95, 0x00);
+        internal static readonly Color Error = Color.FromArgb(0xFF, 0x3B, 0x30);
         internal static readonly Color Info = Muted;
         internal static readonly Color Disabled = Color.FromArgb(145, 145, 145);
+        internal static readonly Color Subtle = Color.FromArgb(0x8E, 0x8E, 0x93);
+
         internal static Color ThemeColor = DefaultAccentColor;
-        private static Color primary, accentText, tone, primaryText;
-        private static Color canvas, surface, mutedText, inkText, successText, warningText, errorText;
-        private static readonly Color DarkRail = Color.FromArgb(0x15, 0x19, 0x1F);
-        private static readonly Color DarkElevated = Color.FromArgb(0x22, 0x28, 0x32);
-        private static readonly Color DarkSelected = Color.FromArgb(0x30, 0x36, 0x40);
-        private static readonly Color DarkHover = Color.FromArgb(0x29, 0x2F, 0x39);
-        private static readonly Color DarkBorderSubtle = Color.FromArgb(0x26, 0x2C, 0x35);
-        private static readonly Color AccentHover = Color.FromArgb(0xF3, 0xF4, 0xF6);
-        private static readonly Color AccentPressed = Color.FromArgb(0xB8, 0xBE, 0xC8);
-        private static Color focus;
-        internal static readonly Color Subtle = Color.FromArgb(109, 117, 130);
+        private static Color primary, primaryFill, primaryHover, primaryPressed, accentText, tone, primaryText;
+        private static Color canvas, surface, surfaceHover, surfacePressed, elevated, inputBg, railBg, disabledBg, sidebarSelection;
+        private static Color mutedText, subtleText, inkText, successText, warningText, errorText, focus;
+
+        // macOS Sequoia Dark Mode tokens
+        private static readonly Color DarkCanvas = Color.FromArgb(0x14, 0x14, 0x16);
+        private static readonly Color DarkRail = Color.FromArgb(0x1E, 0x1E, 0x20);
+        private static readonly Color DarkSurface = Color.FromArgb(0x22, 0x22, 0x25);
+        private static readonly Color DarkSurfaceHover = Color.FromArgb(0x29, 0x29, 0x2D);
+        private static readonly Color DarkSurfacePressed = Color.FromArgb(0x2F, 0x2F, 0x34);
+        private static readonly Color DarkElevated = Color.FromArgb(0x28, 0x28, 0x2C);
+        private static readonly Color DarkInput = Color.FromArgb(0x1A, 0x1A, 0x1D);
+        private static readonly Color DarkEdge = Color.FromArgb(0x32, 0x32, 0x35);
+        private static readonly Color DarkDivider = Color.FromArgb(0x2D, 0x2D, 0x31);
+        private static readonly Color DarkInk = Color.FromArgb(0xF5, 0xF5, 0xF7);
+        private static readonly Color DarkMuted = Color.FromArgb(0x98, 0x98, 0x9D);
+        private static readonly Color DarkSubtle = Color.FromArgb(0x63, 0x63, 0x66);
+        private static readonly Color DarkDisabledBg = Color.FromArgb(0x2A, 0x2A, 0x2E);
+
+        // macOS Sequoia Light Mode tokens
+        private static readonly Color LightSurfaceHover = Color.FromArgb(0xF7, 0xF7, 0xFA);
+        private static readonly Color LightSurfacePressed = Color.FromArgb(0xEF, 0xEF, 0xF4);
+        private static readonly Color LightEdge = Color.FromArgb(0xE5, 0xE5, 0xEA);
+        private static readonly Color LightDivider = Color.FromArgb(0xE5, 0xE5, 0xEA);
+        private static readonly Color LightDisabledBg = Color.FromArgb(0xEC, 0xEC, 0xF0);
+
         internal static Color AccentForeground { get { return primaryText; } }
-        internal static Color Edge { get { return IsDark ? DarkSelected : Blend(surface, inkText, .13); } }
-        internal static Color Divider { get { return IsDark ? DarkBorderSubtle : Edge; } }
+        internal static Color PrimaryFill { get { return primaryFill; } }
+        internal static Color PrimaryHover { get { return primaryHover; } }
+        internal static Color PrimaryPressed { get { return primaryPressed; } }
+        internal static Color DisabledSurface { get { return disabledBg; } }
+        internal static Color SurfaceHover { get { return surfaceHover; } }
+        internal static Color SurfacePressed { get { return surfacePressed; } }
+        internal static Color SidebarSelectionFill { get { return sidebarSelection; } }
+        internal static Color Edge { get { return IsDark ? DarkEdge : LightEdge; } }
+        internal static Color Divider { get { return IsDark ? DarkDivider : LightDivider; } }
+        internal static Color TopHighlight { get { return IsDark ? Color.FromArgb(14, 255, 255, 255) : Color.Transparent; } }
+        internal static Color CardShadowLine { get { return IsDark ? Color.Transparent : Color.FromArgb(16, 0, 0, 0); } }
         internal static Color Focus { get { return focus; } }
-        internal static Color Hover { get { return IsDark ? DarkHover : Blend(tone, accentText, .12); } }
+        internal static Color Hover { get { return IsDark ? DarkSurfaceHover : Blend(surface, inkText, .055); } }
+
+        internal static Color SemanticTint(Color semantic)
+        {
+            Color resolved = Text(semantic);
+            return Blend(surface, resolved, IsDark ? .18 : .11);
+        }
+
+        internal static Color BlendColor(Color a, Color b, double amount)
+        {
+            return Blend(a, b, amount);
+        }
 
         internal static bool TryColor(string value, out Color color)
         {
@@ -59,6 +103,7 @@ namespace SteamDirect
 
         private static Color Blend(Color a, Color b, double amount)
         {
+            amount = Math.Max(0, Math.Min(1, amount));
             return Color.FromArgb((int)Math.Round(a.R + (b.R - a.R) * amount),
                 (int)Math.Round(a.G + (b.G - a.G) * amount), (int)Math.Round(a.B + (b.B - a.B) * amount));
         }
@@ -82,30 +127,51 @@ namespace SteamDirect
 
         private static void UpdatePalette()
         {
-            primary = DefaultAccentColor;
-            canvas = IsDark ? Color.FromArgb(0x10, 0x12, 0x16) : Page;
-            surface = IsDark ? Color.FromArgb(0x1A, 0x1F, 0x27) : Color.White;
-            inkText = IsDark ? AccentHover : Color.FromArgb(28, 30, 37);
-            mutedText = IsDark ? Color.FromArgb(0xA5, 0xAB, 0xB4) : Color.FromArgb(83, 89, 99);
+            bool usingDefault = ThemeColor.ToArgb() == DefaultAccentColor.ToArgb();
+            primary = IsDark && usingDefault ? DarkDefaultAccent : ThemeColor;
+            // Default primary button fill uses Apple Blue #0071E3 so white text achieves WCAG >= 4.5:1 in both modes.
+            primaryFill = usingDefault ? ApplePrimaryBlue : ThemeColor;
+
+            canvas = IsDark ? DarkCanvas : Page;
+            railBg = IsDark ? DarkRail : Rail;
+            surface = IsDark ? DarkSurface : Color.White;
+            surfaceHover = IsDark ? DarkSurfaceHover : LightSurfaceHover;
+            surfacePressed = IsDark ? DarkSurfacePressed : LightSurfacePressed;
+            elevated = IsDark ? DarkElevated : Color.White;
+            inputBg = IsDark ? DarkInput : InputSurface;
+            disabledBg = IsDark ? DarkDisabledBg : LightDisabledBg;
+            inkText = IsDark ? DarkInk : Ink;
+            mutedText = IsDark ? DarkMuted : Muted;
+            subtleText = IsDark ? DarkSubtle : Subtle;
+            sidebarSelection = IsDark ? Blend(DarkRail, primary, .22) : Blend(Rail, primary, .14);
+
+            primaryHover = IsDark ? Blend(primaryFill, Color.White, .10) : Blend(primaryFill, Color.Black, .10);
+            primaryPressed = IsDark ? Blend(primaryFill, Color.Black, .18) : Blend(primaryFill, Color.Black, .20);
+            if (Contrast(primaryHover, primaryFill) < 1.06)
+                primaryHover = IsDark ? Blend(primaryFill, Color.Black, .12) : Blend(primaryFill, Color.White, .14);
+            if (Contrast(primaryPressed, primaryFill) < 1.12)
+                primaryPressed = IsDark ? Blend(primaryFill, Color.White, .20) : Blend(primaryFill, Color.White, .24);
+
+            double whiteContrast = Contrast(Color.White, primaryFill);
+            Color darkLabel = Color.FromArgb(0x11, 0x11, 0x13);
+            double darkContrast = Contrast(darkLabel, primaryFill);
+            primaryText = whiteContrast >= 4.5 ? Color.White :
+                darkContrast >= 4.5 ? darkLabel :
+                (whiteContrast >= darkContrast ? Color.White : Color.Black);
+
             Color textSurface = IsDark ? surface : canvas;
             Color limit = IsDark ? Color.White : Color.Black;
             accentText = primary;
             for (int i = 0; i < 24 && Contrast(accentText, textSurface) < 4.5; i++)
                 accentText = Blend(accentText, limit, .12);
-            tone = IsDark ? DarkSelected : Blend(Color.White, accentText, .08);
+            tone = IsDark ? Color.FromArgb(0x30, 0x30, 0x35) : Blend(Color.White, inkText, .07);
             for (int i = 0; i < 24 && Contrast(accentText, tone) < 4.5; i++)
-            {
                 accentText = Blend(accentText, limit, .12);
-                if (!IsDark) tone = Blend(Color.White, accentText, .08);
-            }
-            primaryText = Color.FromArgb(0x17, 0x1A, 0x20);
-            // A saved custom color controls focus intensity only. Action fills and text remain neutral.
-            int gray = (int)Math.Round(.2126 * ThemeColor.R + .7152 * ThemeColor.G + .0722 * ThemeColor.B);
-            focus = ThemeColor.ToArgb() == DefaultAccentColor.ToArgb()
-                ? mutedText : Readable(Color.FromArgb(gray, gray, gray), textSurface);
-            successText = Readable(IsDark ? Color.FromArgb(0x4C, 0xAF, 0x79) : Success, textSurface);
-            warningText = Readable(IsDark ? Color.FromArgb(0xD9, 0xA4, 0x41) : Warning, textSurface);
-            errorText = Readable(IsDark ? Color.FromArgb(0xD9, 0x6B, 0x6B) : Error, textSurface);
+
+            focus = Readable(IsDark ? Blend(primary, Color.White, .08) : primary, textSurface);
+            successText = Readable(IsDark ? Color.FromArgb(0x30, 0xD1, 0x58) : Success, textSurface);
+            warningText = Readable(IsDark ? Color.FromArgb(0xFF, 0x9F, 0x0A) : Warning, textSurface);
+            errorText = Readable(IsDark ? Color.FromArgb(0xFF, 0x45, 0x3A) : Error, textSurface);
         }
 
         private static Color Readable(Color color, Color background)
@@ -132,28 +198,26 @@ namespace SteamDirect
         [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
         internal static Color Text(Color light)
         {
-            bool accent = light.ToArgb() == Accent.ToArgb();
-            if (accent) return accentText;
+            if (light.ToArgb() == Accent.ToArgb()) return accentText;
             if (light.ToArgb() == Color.White.ToArgb()) return light;
             if (light.ToArgb() == Success.ToArgb()) return successText;
             if (light.ToArgb() == Warning.ToArgb()) return warningText;
             if (light.ToArgb() == Error.ToArgb()) return errorText;
             if (light.ToArgb() == Disabled.ToArgb() || light.ToArgb() == SystemColors.GrayText.ToArgb())
-                return IsDark ? Color.FromArgb(0x59, 0x61, 0x6D) : Subtle;
-            if (light.ToArgb() == Subtle.ToArgb()) return IsDark ? Color.FromArgb(0x7B, 0x84, 0x90) : Subtle;
+                return IsDark ? Color.FromArgb(0x63, 0x63, 0x66) : Color.FromArgb(0x98, 0x98, 0x9D);
+            if (light.ToArgb() == Subtle.ToArgb()) return subtleText;
             if (light.ToArgb() == Muted.ToArgb()) return mutedText;
             return inkText;
         }
         internal static Color Background(Color light)
         {
             if (light.A == 0) return light;
-            if (light.ToArgb() == Rail.ToArgb()) return IsDark ? DarkRail : Rail;
-            if (light.ToArgb() == InputSurface.ToArgb()) return IsDark ? DarkRail : InputSurface;
-            if (light.ToArgb() == ElevatedSurface.ToArgb()) return IsDark ? DarkElevated : ElevatedSurface;
+            if (light.ToArgb() == Rail.ToArgb()) return railBg;
+            if (light.ToArgb() == InputSurface.ToArgb()) return inputBg;
+            if (light.ToArgb() == ElevatedSurface.ToArgb()) return elevated;
             if (light.ToArgb() == Pill.ToArgb()) return tone;
-            if (light.ToArgb() == Accent.ToArgb()) return primary;
-            bool page = light.ToArgb() == Page.ToArgb();
-            if (page) return canvas;
+            if (light.ToArgb() == Accent.ToArgb()) return primaryFill;
+            if (light.ToArgb() == Page.ToArgb()) return canvas;
             if (light.ToArgb() == Color.White.ToArgb() || light.IsSystemColor) return surface;
             return light;
         }
@@ -175,7 +239,7 @@ namespace SteamDirect
             button.FlatStyle = FlatStyle.Flat;
             button.UseVisualStyleBackColor = false;
             button.BackColor = primary ? Accent : Pill;
-            button.ForeColor = primary ? Color.White : Accent;
+            button.ForeColor = primary ? Color.White : Ink;
             button.FlatAppearance.BorderSize = 0;
             button.Cursor = Cursors.Hand;
             button.Font = UiStyle.Button;
@@ -196,7 +260,7 @@ namespace SteamDirect
             menu.Font = UiStyle.Body;
             menu.Padding = new Padding(6);
             menu.Renderer = new RoundedMenuRenderer();
-            menu.BackColor = Background(Color.White);
+            menu.BackColor = Background(ElevatedSurface);
             foreach (ToolStripItem item in menu.Items)
             {
                 item.ForeColor = Text(Ink);
@@ -230,18 +294,18 @@ namespace SteamDirect
             {
                 if (!e.Item.Selected) return;
                 e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                using (var path = UiStyle.RoundRect(new RectangleF(1, 1, e.Item.Width - 2, e.Item.Height - 2), UiStyle.ControlRadius * UiStyle.Dpi(e.ToolStrip) / 96F))
+                using (var path = UiStyle.RoundRect(new RectangleF(2, 1, e.Item.Width - 4, e.Item.Height - 2), UiStyle.SmallRadius * UiStyle.Dpi(e.ToolStrip) / 96F))
                 using (var brush = new SolidBrush(Hover)) e.Graphics.FillPath(brush, path);
             }
         }
 
         private sealed class MenuColors : ProfessionalColorTable
         {
-            public override Color ToolStripDropDownBackground { get { return Background(Color.White); } }
+            public override Color ToolStripDropDownBackground { get { return Background(ElevatedSurface); } }
             public override Color MenuItemSelected { get { return Hover; } }
             public override Color MenuItemBorder { get { return Edge; } }
             public override Color MenuBorder { get { return Edge; } }
-            public override Color SeparatorDark { get { return Edge; } }
+            public override Color SeparatorDark { get { return Divider; } }
             public override Color SeparatorLight { get { return ToolStripDropDownBackground; } }
         }
         private static void Capture(Control control)
@@ -255,8 +319,6 @@ namespace SteamDirect
             bool transparent = control is Label || control is PictureBox || control is TableLayoutPanel || control is FlowLayoutPanel;
             control.BackColor = transparent ? Color.Transparent : Background(original.Back);
             control.ForeColor = Text(original.Fore);
-            // Plain layout panels inherit ScrollableControl too. They have no native
-            // scroll chrome, and applying Explorer to each HWND sends WM_THEMECHANGED.
             var scroller = control as ScrollableControl;
             if (control is ListView || control is TextBoxBase || control is ComboBox ||
                 control is DataGridView || (scroller != null && scroller.AutoScroll) || control is ScrollBar)
@@ -269,7 +331,7 @@ namespace SteamDirect
             if (grid != null)
             {
                 grid.BackgroundColor = Background(Color.White);
-                grid.GridColor = Edge;
+                grid.GridColor = Divider;
                 grid.EnableHeadersVisualStyles = false;
                 grid.ColumnHeadersDefaultCellStyle.BackColor = Background(Page);
                 grid.ColumnHeadersDefaultCellStyle.ForeColor = Text(Muted);
@@ -289,19 +351,25 @@ namespace SteamDirect
             var push = control as Button;
             if (push != null)
             {
-                bool primary = original.Back.ToArgb() == Accent.ToArgb();
-                if (primary)
+                bool isPrimary = original.Back.ToArgb() == Accent.ToArgb();
+                if (isPrimary)
                 {
-                    push.BackColor = AppTheme.primary;
+                    push.BackColor = primaryFill;
                     push.ForeColor = primaryText;
+                    push.FlatAppearance.MouseOverBackColor = primaryHover;
+                    push.FlatAppearance.MouseDownBackColor = primaryPressed;
                 }
+                else
                 {
-                    push.FlatAppearance.MouseOverBackColor = primary ? AccentHover : Hover;
-                    push.FlatAppearance.MouseDownBackColor = primary ? AccentPressed : Edge;
+                    push.FlatAppearance.MouseOverBackColor = Hover;
+                    push.FlatAppearance.MouseDownBackColor = surfacePressed;
                 }
                 push.FlatAppearance.BorderColor = Edge;
-                push.Paint -= PaintDisabledButton; if (!(push is RoundedButton)) push.Paint += PaintDisabledButton;
+                push.Paint -= PaintDisabledButton;
+                if (!(push is RoundedButton)) push.Paint += PaintDisabledButton;
             }
+            if (control is DarkNumericUpDown)
+                control.Invalidate(true);
             foreach (Control child in control.Controls) Paint(child);
             control.Invalidate();
         }
@@ -321,15 +389,29 @@ namespace SteamDirect
         {
             var button = (Button)sender;
             if (button.Enabled) return;
-            using (var brush = new SolidBrush(Background(Page))) args.Graphics.FillRectangle(brush, button.ClientRectangle);
+            using (var brush = new SolidBrush(disabledBg)) args.Graphics.FillRectangle(brush, button.ClientRectangle);
             if (button.FlatAppearance.BorderSize > 0)
                 using (var pen = new Pen(Edge)) args.Graphics.DrawRectangle(pen, 0, 0, button.Width - 1, button.Height - 1);
-            TextRenderer.DrawText(args.Graphics, button.Text, button.Font, button.ClientRectangle, Text(Muted), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(args.Graphics, button.Text, button.Font, button.ClientRectangle, Text(Disabled), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
         }
         internal static void Apply(Control control)
         {
             UpdatePalette();
-            Capture(control); Paint(control);
+            bool batch = control is Form && control.IsHandleCreated && control.Visible;
+            if (batch)
+            {
+                using (new RedrawBatch(control))
+                {
+                    control.SuspendLayout();
+                    try { Capture(control); Paint(control); }
+                    finally { control.ResumeLayout(false); }
+                }
+            }
+            else
+            {
+                Capture(control);
+                Paint(control);
+            }
             var window = control as Form;
             if (window != null)
             {

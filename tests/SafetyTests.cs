@@ -8,6 +8,7 @@ namespace SteamDirect
     {
         internal static int Run()
         {
+            assertionCount = 0;
             long elapsed = 0;
             try
             {
@@ -25,7 +26,78 @@ namespace SteamDirect
             var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { @"C:\Apps\FlClash" };
             Assert(!FlClashShutdown.IsAllowed("FlClash", @"C:\Apps\FlClash2\FlClash.exe", folders), "Reject sibling prefix.");
             Assert(!FlClashShutdown.IsAllowed("Other", @"C:\Apps\FlClash\Other.exe", folders), "Reject unrelated process.");
-            Assert(ProxyAppShutdown.Identify(@"C:\Unknown\ChatGPT.exe", null, @"C:\Users\u\AppData\Local", @"C:\Program Files") == null, "Reject same-name app outside trusted root.");
+
+            string localApps = @"C:\Users\u\AppData\Local";
+            string programFiles = @"C:\Program Files";
+            string programFilesX86 = @"C:\Program Files (x86)";
+            Assert(ProxyAppShutdown.Identify(@"C:\Unknown\ChatGPT.exe", null, localApps, programFiles, programFilesX86) == null, "Reject same-name app outside trusted root.");
+            Assert(ProxyAppShutdown.Identify(localApps + @"\Programs\antigravity\Antigravity.exe", null, localApps, programFiles, programFilesX86) == "Antigravity", "Identify Antigravity main executable under LocalAppData.");
+            Assert(ProxyAppShutdown.Identify(programFiles + @"\Antigravity\Antigravity.exe", null, localApps, programFiles, programFilesX86) == "Antigravity", "Identify Antigravity main executable under ProgramFiles.");
+            Assert(ProxyAppShutdown.Identify(localApps + @"\Programs\antigravity\resources\bin\language_server.exe", null, localApps, programFiles, programFilesX86) == "Antigravity", "Identify Antigravity background language_server.");
+            Assert(ProxyAppShutdown.Identify(@"C:\OtherIde\language_server.exe", null, localApps, programFiles, programFilesX86) == null, "Reject unrelated language_server.");
+            Assert(ProxyAppShutdown.Identify(localApps + @"\Programs\antigravity2\Antigravity.exe", null, localApps, programFiles, programFilesX86) == null, "Reject sibling antigravity2 directory.");
+
+            Assert(ProxyAppShutdown.Identify(programFiles + @"\WindowsApps\OpenAI.Codex_26.1.0.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe", null, localApps, programFiles, programFilesX86) == "Codex", "Identify Codex desktop app.");
+            Assert(ProxyAppShutdown.Identify(programFiles + @"\WindowsApps\OpenAI.Codex_26.1.0.0_x64__2p2nqsd0c76g0\app\resources\codex-windows-sandbox-service.exe", null, localApps, programFiles, programFilesX86) == "Codex", "Identify Codex sandbox service.");
+            Assert(ProxyAppShutdown.Identify(programFiles + @"\WindowsApps\OpenAI.CodexPrimaryRuntime.v26-1123-915-0_26.1123.915.0_x64__3k8sg7r9htsxt\dependencies\node\bin\node.exe", null, localApps, programFiles, programFilesX86) == "Codex", "Identify Codex runtime node.exe.");
+            Assert(ProxyAppShutdown.Identify(localApps + @"\OpenAI\Codex\bin\abc123\codex.exe", null, localApps, programFiles, programFilesX86) == "Codex", "Identify Codex CLI executable.");
+            Assert(ProxyAppShutdown.Identify(localApps + @"\OpenAI\Codex\bin\abc123\codex-code-mode-host.exe", null, localApps, programFiles, programFilesX86) == "Codex", "Identify Codex code mode host.");
+            Assert(ProxyAppShutdown.Identify(localApps + @"\OpenAI\Codex\runtimes\cua_node\xyz\bin\node_repl.exe", null, localApps, programFiles, programFilesX86) == "Codex", "Identify Codex node_repl.");
+            Assert(ProxyAppShutdown.Identify(@"C:\Program Files\nodejs\node.exe", null, localApps, programFiles, programFilesX86) == null, "Reject unrelated node.exe.");
+            Assert(ProxyAppShutdown.Identify(programFiles + @"\WindowsApps\OpenAI.Codex_1.0_x64__evil\app\ChatGPT.exe", null, localApps, programFiles, programFilesX86) == null, "Reject forged Codex publisher.");
+            Assert(ProxyAppShutdown.Identify(localApps + @"\OpenAI\Codex\..\Other\codex.exe", null, localApps, programFiles, programFilesX86) == null, "Reject unnormalized parent traversal.");
+            Assert(ProxyAppShutdown.Identify(programFiles + @"\WindowsApps\OpenAI.ChatGPT-Desktop_1.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe", null, localApps, programFiles, programFilesX86) == "ChatGPT", "Identify ChatGPT Desktop app.");
+
+            Assert(ProxyAppShutdown.Identify(programFiles + @"\WindowsApps\Facebook.Muse_7.19.0.0_x64__8xx8rvfyw5nnt\Muse.Root.exe", null, localApps, programFiles, programFilesX86) == "Muse", "Identify Muse AppX root.");
+            Assert(ProxyAppShutdown.Identify(programFiles + @"\WindowsApps\Facebook.Muse_7.19.0.0_x64__8xx8rvfyw5nnt\Muse.ChromeHost.exe", null, localApps, programFiles, programFilesX86) == "Muse", "Identify Muse ChromeHost.");
+            Assert(ProxyAppShutdown.Identify(programFiles + @"\WindowsApps\Facebook.Muse_7.19.0.0_x64__8xx8rvfyw5nnt\sandbox\x64\sandbox.exe", null, localApps, programFiles, programFilesX86) == "Muse", "Identify Muse sandbox executable.");
+            Assert(ProxyAppShutdown.Identify(@"C:\Other\Muse.Root.exe", null, localApps, programFiles, programFilesX86) == null, "Reject unrelated Muse.Root.exe.");
+            Assert(ProxyAppShutdown.Identify(programFiles + @"\WindowsApps\Facebook.Muse_1.0_x64__evil\Muse.Root.exe", null, localApps, programFiles, programFilesX86) == null, "Reject forged Muse publisher.");
+            Assert(ProxyAppShutdown.Identify(programFiles + @"\Google\Chrome\Application\chrome.exe", ProxyAppShutdown.MuseAppId, localApps, programFiles, programFilesX86) == "Muse", "Identify Muse Chrome PWA.");
+            Assert(ProxyAppShutdown.Identify(programFilesX86 + @"\Google\Chrome\Application\chrome.exe", ProxyAppShutdown.YouTubeAppId, localApps, programFiles, programFilesX86) == "YouTube", "Identify YouTube Chrome PWA.");
+            Assert(ProxyAppShutdown.Identify(@"C:\Unknown\chrome.exe", ProxyAppShutdown.MuseAppId, localApps, programFiles, programFilesX86) == null, "Muse App ID alone cannot trust executable.");
+            Assert(ProxyAppShutdown.Identify(programFiles + @"\Google\Chrome\Application\chrome.exe", "Chrome._crx_unknown", localApps, programFiles, programFilesX86) == null, "Reject unknown Chrome PWA App ID.");
+
+            var sampleDetection = new ProxyAppShutdown.DetectionResult();
+            sampleDetection.Apps.Add(new ProxyAppShutdown.AppSummary { Name = "Antigravity", ProcessCount = 3, WindowCount = 0 });
+            sampleDetection.Apps.Add(new ProxyAppShutdown.AppSummary { Name = "Muse", ProcessCount = 0, WindowCount = 1 });
+            sampleDetection.ApprovedNames.Add("Antigravity");
+            sampleDetection.ApprovedNames.Add("Muse");
+            string confirmText = ProxyAppShutdown.BuildConfirmationMessage(sampleDetection);
+            Assert(confirmText.Contains("反重力（Antigravity）") && confirmText.Contains("3 个进程") &&
+                confirmText.Contains("Muse") && confirmText.Contains("1 个窗口") && confirmText.Contains("未保存"),
+                "Confirmation message lists detected apps, counts, and unsaved data warning.");
+
+            bool closeCalled = false, stoppedChecked = false;
+            var logs = new List<string>();
+            bool declinedProceed = ProxyAppShutdown.ConfirmAndClose(
+                () => sampleDetection,
+                d => false,
+                approved => { closeCalled = true; },
+                () => { stoppedChecked = true; },
+                logs.Add);
+            Assert(!declinedProceed && !closeCalled && !stoppedChecked, "Declining confirmation must not close apps or continue direct connect.");
+
+            HashSet<string> receivedApproved = null;
+            bool acceptedProceed = ProxyAppShutdown.ConfirmAndClose(
+                () => sampleDetection,
+                d => true,
+                approved => { closeCalled = true; receivedApproved = approved; },
+                () => { stoppedChecked = true; },
+                logs.Add);
+            Assert(acceptedProceed && closeCalled && stoppedChecked && receivedApproved != null &&
+                receivedApproved.SetEquals(new[] { "Antigravity", "Muse" }), "Accepting confirmation closes only approved apps and rechecks.");
+
+            bool confirmCalledWhenEmpty = false;
+            stoppedChecked = false;
+            bool emptyProceed = ProxyAppShutdown.ConfirmAndClose(
+                () => new ProxyAppShutdown.DetectionResult(),
+                d => { confirmCalledWhenEmpty = true; return false; },
+                approved => { throw new Exception("Should not close when nothing is detected."); },
+                () => { stoppedChecked = true; },
+                logs.Add);
+            Assert(emptyProceed && !confirmCalledWhenEmpty && stoppedChecked, "Empty detection skips prompt and verifies stopped state.");
+
             Assert(ProxyAppShutdown.SameIdentity(42, 100, @"C:\Apps\x.exe", 42, 100, @"c:\apps\x.exe"), "Identity match accepts path casing.");
             Assert(!ProxyAppShutdown.SameIdentity(42, 100, @"C:\Apps\x.exe", 42, 101, @"C:\Apps\x.exe"), "Reject PID reuse.");
             Assert(!ProxyAppShutdown.SameIdentity(42, 100, @"C:\Apps\x.exe", 42, 100, @"C:\Apps\y.exe"), "Reject replaced executable path.");
@@ -50,6 +122,37 @@ namespace SteamDirect
                 }
                 finally { if (!child.HasExited) child.Kill(); }
             }
+
+            // Simulate closing a mock main + background child pair while leaving an untrusted target untouched.
+            using (var mockMain = Process.Start(new ProcessStartInfo(fixture, "--process-shutdown-fixture") { UseShellExecute = false, CreateNoWindow = true }))
+            using (var mockWorker = Process.Start(new ProcessStartInfo(fixture, "--process-shutdown-fixture") { UseShellExecute = false, CreateNoWindow = true }))
+            using (var mockUnrelated = Process.Start(new ProcessStartInfo(fixture, "--process-shutdown-fixture") { UseShellExecute = false, CreateNoWindow = true }))
+            {
+                try
+                {
+                    var mockTargets = new List<ProxyAppShutdown.AppProcess>
+                    {
+                        new ProxyAppShutdown.AppProcess { Id = mockMain.Id, Name = "Antigravity", Path = fixture, Started = mockMain.StartTime.ToUniversalTime().Ticks },
+                        new ProxyAppShutdown.AppProcess { Id = mockWorker.Id, Name = "Antigravity", Path = fixture, Started = mockWorker.StartTime.ToUniversalTime().Ticks }
+                    };
+                    var watch = Stopwatch.StartNew();
+                    ProxyAppShutdown.FinishProcesses(
+                        () => mockTargets.FindAll(item => !ProcessHasExited(item.Id)),
+                        System.Threading.Thread.Sleep,
+                        () => watch.ElapsedMilliseconds,
+                        logs.Add,
+                        item => ProxyAppShutdown.KillVerified(item, path => string.Equals(path, fixture, StringComparison.OrdinalIgnoreCase)));
+                    Assert(mockMain.WaitForExit(3000) && mockWorker.WaitForExit(3000), "Both simulated main and background fixture processes must exit.");
+                    Assert(!mockUnrelated.HasExited, "Unrelated fixture process must remain untouched.");
+                }
+                finally
+                {
+                    if (!mockMain.HasExited) mockMain.Kill();
+                    if (!mockWorker.HasExited) mockWorker.Kill();
+                    if (!mockUnrelated.HasExited) mockUnrelated.Kill();
+                }
+            }
+
             Assert(!FilePathSafety.IsInside(@"C:\Temp\SteamDirect", @"C:\Temp\SteamDirect-other\x.tmp"), "Reject sibling prefix.");
             Assert(!FilePathSafety.IsInside(@"C:\Temp\SteamDirect", @"C:\Temp\SteamDirect\..\personal.tmp"), "Reject parent traversal.");
             Assert(!FilePathSafety.IsInside(@"C:\Temp\SteamDirect", @"x.tmp"), "Reject relative cleanup paths.");
@@ -97,9 +200,15 @@ namespace SteamDirect
                 Assert(File.Exists(recent) && File.Exists(document), "Recent files and unrelated extensions must be retained.");
             }
             finally { Directory.Delete(root, true); }
-            return 23;
+            return assertionCount;
         }
-        private static void Assert(bool value, string message) { if (!value) throw new Exception(message); }
+        private static int assertionCount;
+        private static bool ProcessHasExited(int pid)
+        {
+            try { return ProxyAppShutdown.TryInspectProcess(pid) == null; }
+            catch (ArgumentException) { return true; }
+        }
+        private static void Assert(bool value, string message) { assertionCount++; if (!value) throw new Exception(message); }
         private static int Main() { try { Console.WriteLine("Safety tests: " + Run() + " passed"); return 0; } catch (Exception ex) { Console.Error.WriteLine(ex); return 1; } }
     }
 }

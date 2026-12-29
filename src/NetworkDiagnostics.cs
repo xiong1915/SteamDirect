@@ -348,23 +348,51 @@ namespace SteamDirect
 {
     internal sealed class NetworkWindow : DesktopForm, IManagedPage
     {
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
+        private const int EmSetCueBanner = 0x1501;
+
         private readonly TextBox target = new TextBox();
         private readonly TextBox details = new TextBox();
         private readonly TextBox conclusion = new TextBox();
+        private TableLayoutPanel metaRow;
         private readonly Button start = new RoundedButton();
+        private readonly RoundedButton copyDetails = new RoundedButton();
+        private readonly Button detailsToggle = new RoundedButton();
         private readonly Label progress = new Label();
         private readonly ProgressBar progressBar = new ThemedProgressBar();
         private readonly Label[] states = new Label[6];
+        private readonly StatusBadge[] badges = new StatusBadge[6];
         private readonly Label[] notes = new Label[6];
+        private readonly FluentTooltip hints = new FluentTooltip();
+        private readonly TableLayoutPanel root;
+        private readonly ContentViewport viewport;
+        private readonly RoundedPanel detailsCard;
+        private readonly int baseFixedHeight;
+        private bool detailsExpanded = true;
+        private bool adjustingHeights;
+
+        private readonly object bufferLock = new object();
+        private readonly StringBuilder pendingDetails = new StringBuilder();
+        private readonly DiagnosticUpdate[] pendingUpdates = new DiagnosticUpdate[6];
+        private DiagnosticUpdate pendingProgress;
+        private readonly System.Windows.Forms.Timer flushTimer = new System.Windows.Forms.Timer { Interval = 100 };
+
         private CancellationTokenSource cancellation;
         private readonly Action<string> log;
         private readonly Func<IPEndPoint, Action<DiagnosticUpdate>, Action<string>, CancellationToken, NetworkEvidence> diagnose;
         // A single bounded diagnostic continues across navigation; its result remains on this page.
-        public void EnterPage() { }
+        public void EnterPage() { SyncAdaptiveHeights(); }
         public void LeavePage() { }
         protected override void Dispose(bool disposing)
         {
-            if (disposing && cancellation != null) cancellation.Cancel();
+            if (disposing)
+            {
+                if (cancellation != null) cancellation.Cancel();
+                flushTimer.Stop();
+                flushTimer.Dispose();
+                hints.Dispose();
+            }
             base.Dispose(disposing);
         }
         internal NetworkWindow(Action<string> saveLog, Func<IPEndPoint, Action<DiagnosticUpdate>, Action<string>, CancellationToken, NetworkEvidence> diagnose = null)
@@ -372,7 +400,7 @@ namespace SteamDirect
             log = saveLog;
             this.diagnose = diagnose ?? NetworkDiagnostics.Run;
             SuspendLayout();
-            Text = "CS2 × Steam 网络诊断";
+            Text = "网络诊断";
             var ownedIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Icon = ownedIcon;
             Disposed += (sender, args) => { if (ownedIcon != null) ownedIcon.Dispose(); };
@@ -381,37 +409,57 @@ namespace SteamDirect
             Font = UiStyle.Body;
             BackColor = AppTheme.Page;
             ForeColor = AppTheme.Ink;
-            ClientSize = new Size(950, 780);
-            MinimumSize = new Size(900, 760);
+            ClientSize = new Size(920, 740);
+            MinimumSize = new Size(820, 640);
             StartPosition = FormStartPosition.CenterParent;
 
-            var root = UiStyle.Grid(1, 5);
+            const int bentoHeight = 192; // 2 rows * 90px + 12px gap (direct flat grid, no outer wrapper frame)
+            const int controlHeight = 86;
+            const int conclusionMinHeight = 112;
+            const int detailsMinHeight = 148;
+            baseFixedHeight = UiStyle.HeaderHeight + (bentoHeight + 16) + (controlHeight + 16) + UiStyle.PagePadding.Vertical;
+
+            root = UiStyle.Grid(1, 6);
             root.Padding = UiStyle.PagePadding;
             root.BackColor = AppTheme.Page;
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.HeaderHeight));
-            int actionHeight = UiStyle.DensePadding.Vertical + UiStyle.Space32 + UiStyle.ButtonHeight +
-                UiStyle.Space32 + UiStyle.Space4 + UiStyle.Gap;
-            int statusHeight = 2 * (UiStyle.Space24 + UiStyle.CompactHeight + UiStyle.Space32) +
-                UiStyle.DensePadding.Vertical + UiStyle.SmallGap + UiStyle.Gap;
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, statusHeight));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, actionHeight));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.HeaderHeight));        // 0: Header
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, bentoHeight + 16));            // 1: 3x2 Flat Bento Cards
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, controlHeight + 16));          // 2: Control Bar Card
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, conclusionMinHeight + 12));    // 3: Auto-height Conclusion Card
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, detailsMinHeight));            // 4: Details Card
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));                          // 5: Flexible space
+
             root.Controls.Add(UiStyle.Header("网络诊断"), 0, 0);
             root.Controls.Add(BuildStatusCards(), 0, 1);
             root.Controls.Add(BuildControls(), 0, 2);
 
             conclusion.Text = "等待检测。";
-            root.Controls.Add(BuildReadout("诊断结论与建议", conclusion, AppTheme.Ink, new Padding(0, 0, 0, UiStyle.SmallGap)), 0, 3);
-            root.Controls.Add(BuildReadout("检测明细", details, AppTheme.Muted, Padding.Empty), 0, 4);
+            details.Text = "等待检测，开始后将实时输出各阶段耗时与连接明细。";
+            root.Controls.Add(BuildConclusionCard(), 0, 3);
+            detailsCard = BuildDetailsCard();
+            root.Controls.Add(detailsCard, 0, 4);
 
-            Controls.Add(new ContentViewport(root, UiStyle.HeaderHeight + actionHeight + statusHeight + root.Padding.Vertical + 248));
+            viewport = new ContentViewport(root, baseFixedHeight + conclusionMinHeight + 12 + detailsMinHeight);
+            Controls.Add(viewport);
+
+            target.HandleCreated += (sender, args) =>
+                SendMessage(target.Handle, EmSetCueBanner, new IntPtr(1), "对局服务器 IP:端口（可选，默认 27015）");
+            if (target.IsHandleCreated)
+                SendMessage(target.Handle, EmSetCueBanner, new IntPtr(1), "对局服务器 IP:端口（可选，默认 27015）");
+
+            conclusion.TextChanged += (sender, args) => SyncAdaptiveHeights();
+            details.TextChanged += (sender, args) => SyncAdaptiveHeights();
+            root.SizeChanged += (sender, args) => SyncAdaptiveHeights();
+
+            flushTimer.Tick += (sender, args) => FlushPendingUpdates();
+
             Shown += (sender, args) =>
             {
                 conclusion.Select(0, 0);
                 details.Select(0, 0);
                 start.Select();
+                SyncAdaptiveHeights();
             };
             FormClosing += (sender, args) => { if (cancellation != null) cancellation.Cancel(); };
             AppTheme.Apply(this);
@@ -427,112 +475,365 @@ namespace SteamDirect
         private RoundedPanel BuildControls()
         {
             var panel = UiStyle.Card(true);
-            panel.Margin = new Padding(0, 0, 0, UiStyle.Gap);
+            panel.Padding = new Padding(UiStyle.Space16, UiStyle.Space12 + 2, UiStyle.Space16, UiStyle.Space12);
+            panel.Margin = new Padding(0, 0, 0, UiStyle.Space16);
             var layout = UiStyle.Grid(2, 3);
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiStyle.Space48 * 3));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.Space32));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.ButtonHeight));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.Space8));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-            var targetLabel = new Label { Text = "对局服务器（可选）    默认查询端口 27015", Dock = DockStyle.Fill, Margin = Padding.Empty, Font = UiStyle.Caption, ForeColor = AppTheme.Muted };
-            layout.Controls.Add(targetLabel, 0, 0);
-            layout.SetColumnSpan(targetLabel, 2);
-
-            var targetFrame = UiStyle.Entry(target, "对局服务器 IP 和查询端口（可选）");
-            targetFrame.Margin = new Padding(0, 0, UiStyle.Gap, 0);
+            var targetFrame = UiStyle.Entry(target, "对局服务器 IP 和查询端口（可选，默认 27015）");
+            targetFrame.Margin = new Padding(0, 0, UiStyle.Space12, 0);
             target.AccessibleDescription = "留空时检测本地网络和 Steam 服务。官方匹配可能使用中继。";
             target.TabIndex = 0;
-            layout.Controls.Add(targetFrame, 0, 1);
+            layout.Controls.Add(targetFrame, 0, 0);
 
             start.Text = "开始检测";
-            start.Dock = DockStyle.Fill;
+            start.Dock = DockStyle.None;
+            start.Anchor = AnchorStyles.Right;
+            start.Size = new Size(128, UiStyle.ButtonHeight);
             start.Margin = Padding.Empty;
             start.TabIndex = 1;
             start.Font = UiStyle.Button;
             AppTheme.ActionButton(start, true);
-            start.Click += async (sender, args) => { if (cancellation != null) cancellation.Cancel(); else await RunAsync(); };
-            layout.Controls.Add(start, 1, 1);
+            start.Click += async (sender, args) =>
+            {
+                if (cancellation != null)
+                {
+                    start.Enabled = false;
+                    start.Text = "正在取消…";
+                    progress.Text = "正在取消检测…";
+                    cancellation.Cancel();
+                }
+                else
+                {
+                    await RunAsync();
+                }
+            };
+            layout.Controls.Add(start, 1, 0);
 
-            progress.Text = "等待开始检测";
+            metaRow = UiStyle.Grid(2, 1);
+            metaRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 68));
+            metaRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 32));
+            metaRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            progress.Text = "等待开始检测 · 留空则探测本地网络与 Steam 服务";
             progress.Dock = DockStyle.Fill;
             progress.Margin = Padding.Empty;
             progress.TextAlign = ContentAlignment.MiddleLeft;
             progress.ForeColor = AppTheme.Muted;
-            progress.Font = UiStyle.Caption;
+            progress.Font = UiStyle.MonoCaption;
             progress.AutoEllipsis = true;
-            var progressRow = UiStyle.Grid(2, 1);
-            progressRow.Margin = new Padding(0, UiStyle.Space4, 0, 0);
-            progressRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 70));
-            progressRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 30));
-            progressRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            progressRow.Controls.Add(progress, 0, 0);
+            metaRow.Controls.Add(progress, 0, 0);
+
             progressBar.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            progressBar.Height = UiStyle.Space4;
+            progressBar.Height = 3;
             progressBar.Style = ProgressBarStyle.Continuous;
             progressBar.Maximum = 100;
             progressBar.TabStop = false;
-            progressBar.Margin = Padding.Empty;
+            progressBar.Margin = new Padding(UiStyle.Space12, 0, 0, 0);
             progressBar.AccessibleName = "网络检测进度";
-            progressRow.Controls.Add(progressBar, 1, 0);
-            layout.Controls.Add(progressRow, 0, 2);
-            layout.SetColumnSpan(progressRow, 2);
+            progressBar.Visible = false;
+            metaRow.Controls.Add(progressBar, 1, 0);
+            metaRow.SetColumnSpan(progress, 2);
+            layout.Controls.Add(metaRow, 0, 2);
+            layout.SetColumnSpan(metaRow, 2);
             panel.Controls.Add(layout);
             return panel;
         }
 
+        // Direct flat 3x2 Bento grid — zero outer wrapper box!
         private Control BuildStatusCards()
         {
-            var group = UiStyle.Card(true);
-            group.Margin = new Padding(0, 0, 0, UiStyle.Gap);
             var cards = UiStyle.Grid(3, 2);
+            cards.Margin = new Padding(0, 0, 0, UiStyle.Space16);
             for (int i = 0; i < 3; i++) cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.333F));
             cards.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
             cards.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
             string[] titles = { "本地网络", "代理 / VPN", "Steam 服务", "Steam 客户端", "CS2 进程", "对局服务器" };
             for (int i = 0; i < titles.Length; i++)
             {
-                var cell = new SectionRule { Dock = DockStyle.Fill,
-                    BackColor = AppTheme.Surface, Margin = new Padding(0, 0, i % 3 == 2 ? 0 : UiStyle.Gap, 0),
-                    Padding = new Padding(0, UiStyle.Space8, 0, 0) };
-                var inner = UiStyle.Metric(titles[i], UiIcon.None, out states[i], out notes[i]);
-                states[i].Text = "待检测";
-                if (i == 5) notes[i].Text = "可填服务器地址";
+                int col = i % 3;
+                int row = i / 3;
+                var cell = UiStyle.Card(true);
+                cell.EnableHoverLift = true;
+                cell.Padding = new Padding(UiStyle.Space12 + 2, UiStyle.Space12, UiStyle.Space12 + 2, UiStyle.Space12);
+                cell.Margin = new Padding(0, row == 0 ? 0 : 5, col == 2 ? 0 : 10, row == 0 ? 5 : 0);
+
+                var inner = UiStyle.Grid(2, 2);
+                inner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                inner.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                inner.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.Space24));
+                inner.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+                var nameLabel = new Label
+                {
+                    Text = titles[i],
+                    Dock = DockStyle.Fill,
+                    Margin = Padding.Empty,
+                    Font = UiStyle.BodyStrong,
+                    ForeColor = AppTheme.Ink,
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    AutoEllipsis = true
+                };
+                badges[i] = new StatusBadge
+                {
+                    BadgeText = "待检测",
+                    Tone = AppTheme.Subtle,
+                    AutoSize = true,
+                    Anchor = AnchorStyles.Right,
+                    Margin = new Padding(UiStyle.Space4, 0, 0, 0)
+                };
+                // Keep hidden label mirrored for accessibility and state checks.
+                states[i] = new Label { Text = "待检测", Visible = false, AccessibleName = titles[i] + "状态" };
+                notes[i] = new Label
+                {
+                    Text = i == 5 ? "可填服务器 IP:端口" : "等待开始检测",
+                    Dock = DockStyle.Fill,
+                    Margin = new Padding(0, UiStyle.Space4, 0, 0),
+                    Font = UiStyle.Caption,
+                    ForeColor = AppTheme.Muted,
+                    TextAlign = ContentAlignment.TopLeft,
+                    AutoEllipsis = true
+                };
+                hints.SetToolTip(notes[i], notes[i].Text);
+
+                inner.Controls.Add(nameLabel, 0, 0);
+                inner.Controls.Add(badges[i], 1, 0);
+                inner.Controls.Add(notes[i], 0, 1);
+                inner.SetColumnSpan(notes[i], 2);
+                inner.Controls.Add(states[i], 0, 1);
                 cell.Controls.Add(inner);
-                cards.Controls.Add(cell, i % 3, i / 3);
+                cards.Controls.Add(cell, col, row);
             }
-            group.Controls.Add(cards);
-            return group;
+            return cards;
         }
 
-        private RoundedPanel BuildReadout(string title, TextBox box, Color foreground, Padding margin)
+        private RoundedPanel BuildConclusionCard()
         {
             var frame = UiStyle.Card(true);
-            frame.Margin = margin;
+            frame.Margin = new Padding(0, 0, 0, UiStyle.Space12);
+            var layout = UiStyle.Grid(1, 2);
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.Space24 + UiStyle.Space4));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.Controls.Add(new Label
+            {
+                Text = "诊断结论与建议",
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, 0, 0, UiStyle.Space4),
+                Font = UiStyle.Subtitle,
+                ForeColor = AppTheme.Ink,
+                TextAlign = ContentAlignment.MiddleLeft
+            }, 0, 0);
+
+            conclusion.AccessibleName = "诊断结论与建议";
+            conclusion.Dock = DockStyle.Fill;
+            conclusion.Font = UiStyle.Body;
+            conclusion.ReadOnly = true;
+            conclusion.Multiline = true;
+            conclusion.WordWrap = true;
+            conclusion.ScrollBars = ScrollBars.None;
+            conclusion.BorderStyle = BorderStyle.None;
+            conclusion.BackColor = AppTheme.Surface;
+            conclusion.ForeColor = AppTheme.Ink;
+            conclusion.Margin = Padding.Empty;
+            layout.Controls.Add(conclusion, 0, 1);
+            frame.Controls.Add(layout);
+            return frame;
+        }
+
+        private RoundedPanel BuildDetailsCard()
+        {
+            var frame = UiStyle.Card(true);
+            frame.Margin = Padding.Empty;
             var layout = UiStyle.Grid(1, 2);
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.Space32));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.Controls.Add(new Label { Text = title, Dock = DockStyle.Fill, Margin = Padding.Empty, Font = UiStyle.SectionTitle, ForeColor = AppTheme.Ink }, 0, 0);
-            UiStyle.ReadOnlyText(box, title);
-            box.Margin = Padding.Empty;
-            box.ForeColor = foreground;
-            if (box == details) box.Font = UiStyle.Caption;
-            layout.Controls.Add(new NativeScrollFrame(box), 0, 1);
+
+            var headerRow = UiStyle.Grid(3, 1);
+            headerRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            headerRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            headerRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            headerRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            headerRow.Controls.Add(new Label
+            {
+                Text = "检测明细",
+                Dock = DockStyle.Fill,
+                Margin = Padding.Empty,
+                Font = UiStyle.Subtitle,
+                ForeColor = AppTheme.Ink,
+                TextAlign = ContentAlignment.MiddleLeft
+            }, 0, 0);
+
+            copyDetails.Text = "复制";
+            copyDetails.Icon = UiIcon.Copy;
+            copyDetails.Dock = DockStyle.None;
+            copyDetails.Anchor = AnchorStyles.Right;
+            copyDetails.Size = new Size(112, 28);
+            copyDetails.Margin = new Padding(0, 2, UiStyle.Space8, 2);
+            copyDetails.Font = UiStyle.CaptionStrong;
+            AppTheme.ActionButton(copyDetails, false);
+            copyDetails.Click += (sender, args) =>
+            {
+                try
+                {
+                    if (details.TextLength > 0) Clipboard.SetText(details.Text);
+                    copyDetails.Text = "已复制";
+                    var resetTimer = new System.Windows.Forms.Timer { Interval = 1600 };
+                    resetTimer.Tick += (ts, te) => { resetTimer.Stop(); resetTimer.Dispose(); if (!copyDetails.IsDisposed) copyDetails.Text = "复制"; };
+                    resetTimer.Start();
+                }
+                catch { }
+            };
+
+            detailsToggle.Text = "收起";
+            detailsToggle.Dock = DockStyle.None;
+            detailsToggle.Anchor = AnchorStyles.Right;
+            detailsToggle.Size = new Size(80, 28);
+            detailsToggle.Margin = new Padding(0, 2, 0, 2);
+            detailsToggle.Font = UiStyle.CaptionStrong;
+            AppTheme.ActionButton(detailsToggle, false);
+            detailsToggle.Click += (sender, args) =>
+            {
+                detailsExpanded = !detailsExpanded;
+                details.Visible = detailsExpanded;
+                detailsToggle.Text = detailsExpanded ? "收起" : "展开";
+                SyncAdaptiveHeights();
+            };
+
+            headerRow.Controls.Add(copyDetails, 1, 0);
+            headerRow.Controls.Add(detailsToggle, 2, 0);
+            layout.Controls.Add(headerRow, 0, 0);
+
+            details.AccessibleName = "检测明细";
+            details.Dock = DockStyle.Fill;
+            details.Font = UiStyle.MonoCaption;
+            details.ReadOnly = true;
+            details.Multiline = true;
+            details.WordWrap = true;
+            details.ScrollBars = ScrollBars.None;
+            details.BorderStyle = BorderStyle.None;
+            details.BackColor = AppTheme.Surface;
+            details.ForeColor = AppTheme.Muted;
+            details.Margin = new Padding(0, UiStyle.Space8, 0, 0);
+            layout.Controls.Add(details, 0, 1);
             frame.Controls.Add(layout);
             return frame;
         }
+
+        private void SyncAdaptiveHeights()
+        {
+            if (adjustingHeights || root == null || viewport == null || IsDisposed || Disposing) return;
+            adjustingHeights = true;
+            try
+            {
+                float scale = UiStyle.Dpi(this) / 96F;
+                int availWidth = Math.Max(UiStyle.Scale(this, 240), root.ClientSize.Width - root.Padding.Horizontal - UiStyle.Scale(this, 40));
+
+                string concText = string.IsNullOrEmpty(conclusion.Text) ? "等待检测。" : conclusion.Text;
+                Size concSize = TextRenderer.MeasureText(concText, conclusion.Font,
+                    new Size(availWidth, int.MaxValue),
+                    TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix);
+                int concCardPx = Math.Max(UiStyle.Scale(this, 112), concSize.Height + UiStyle.Scale(this, 92));
+
+                int detailCardPx;
+                if (!detailsExpanded)
+                {
+                    detailCardPx = UiStyle.Scale(this, 64);
+                }
+                else
+                {
+                    string detText = string.IsNullOrEmpty(details.Text) ? " " : details.Text;
+                    Size detSize = TextRenderer.MeasureText(detText, details.Font,
+                        new Size(availWidth, int.MaxValue),
+                        TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix);
+                    detailCardPx = Math.Max(UiStyle.Scale(this, 148), detSize.Height + UiStyle.Scale(this, 88));
+                }
+
+                int concLogical = (int)Math.Ceiling(concCardPx / Math.Max(.5F, scale));
+                int detLogical = (int)Math.Ceiling(detailCardPx / Math.Max(.5F, scale));
+                int marginPx = UiStyle.Scale(this, 12);
+
+                if (Math.Abs(root.RowStyles[3].Height - (concCardPx + marginPx)) > 1 ||
+                    Math.Abs(root.RowStyles[4].Height - detailCardPx) > 1)
+                {
+                    root.SuspendLayout();
+                    try
+                    {
+                        root.RowStyles[3].Height = concCardPx + marginPx;
+                        root.RowStyles[4].Height = detailCardPx;
+                    }
+                    finally { root.ResumeLayout(true); }
+                }
+                viewport.SetMinimumHeight(baseFixedHeight + concLogical + 12 + detLogical + 12);
+            }
+            finally { adjustingHeights = false; }
+        }
+
         private void Append(string text)
         {
             if (IsDisposed || Disposing) return;
-            if (InvokeRequired) { try { BeginInvoke(new Action<string>(Append), text); } catch (InvalidOperationException) { } return; }
-            details.AppendText("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + text + Environment.NewLine);
+            string line = "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + text + Environment.NewLine;
+            lock (bufferLock) pendingDetails.Append(line);
         }
+
+        private void QueueUpdate(DiagnosticUpdate item)
+        {
+            if (IsDisposed || Disposing) return;
+            lock (bufferLock)
+            {
+                if (item.CompletedUnits >= 0) pendingProgress = item;
+                else if (item.Index >= 0 && item.Index < pendingUpdates.Length) pendingUpdates[item.Index] = item;
+            }
+        }
+
+        private void FlushPendingUpdates()
+        {
+            if (IsDisposed || Disposing) return;
+            string chunk = null;
+            DiagnosticUpdate progressItem = null;
+            DiagnosticUpdate[] items = null;
+            lock (bufferLock)
+            {
+                if (pendingDetails.Length > 0)
+                {
+                    chunk = pendingDetails.ToString();
+                    pendingDetails.Clear();
+                }
+                if (pendingProgress != null)
+                {
+                    progressItem = pendingProgress;
+                    pendingProgress = null;
+                }
+                for (int i = 0; i < pendingUpdates.Length; i++)
+                {
+                    if (pendingUpdates[i] == null) continue;
+                    if (items == null) items = new DiagnosticUpdate[pendingUpdates.Length];
+                    items[i] = pendingUpdates[i];
+                    pendingUpdates[i] = null;
+                }
+            }
+            if (progressItem != null) Apply(progressItem);
+            if (items != null)
+            {
+                for (int i = 0; i < items.Length; i++)
+                    if (items[i] != null) Apply(items[i]);
+            }
+            if (chunk != null)
+            {
+                details.AppendText(chunk);
+            }
+        }
+
         internal void Apply(DiagnosticUpdate item)
         {
             if (IsDisposed || Disposing) return;
             if (InvokeRequired) { try { BeginInvoke(new Action<DiagnosticUpdate>(Apply), item); } catch (InvalidOperationException) { } return; }
-            if (cancellation != null && SteamGameDiscovery.IsSteamGameActive()) { cancellation.Cancel(); return; }
             if (item.CompletedUnits >= 0)
             {
                 progressBar.Value = Math.Max(0, Math.Min(100, item.CompletedUnits * 100 / 8));
@@ -543,8 +844,12 @@ namespace SteamDirect
             states[item.Index].Text = item.State;
             bool warn = item.State == "需关注" || item.State == "路径差异";
             bool good = item.State == "有回复" || item.State == "未发现" || item.State == "直连可达" || item.State == "有连接" || item.State == "查询可达";
-            AppTheme.SetForeground(states[item.Index], warn ? AppTheme.Warning : good ? AppTheme.Success : AppTheme.Info);
+            Color tone = warn ? AppTheme.Warning : good ? AppTheme.Success : (item.State == "检测中" ? AppTheme.Accent : AppTheme.Subtle);
+            AppTheme.SetForeground(states[item.Index], tone);
+            badges[item.Index].BadgeText = item.State;
+            badges[item.Index].Tone = tone;
             notes[item.Index].Text = item.Detail;
+            hints.SetToolTip(notes[item.Index], item.Detail);
             if (item.State == "检测中") progress.Text = "正在检测 · " + item.Title;
         }
         private async Task RunAsync()
@@ -557,38 +862,77 @@ namespace SteamDirect
             IPEndPoint server;
             try { server = NetworkDiagnostics.ParseServer(target.Text); } catch (ArgumentException ex) { NoticeDialog.Show(this, ex.Message, "服务器地址"); return; }
             progressBar.Value = 0;
+            metaRow.SetColumnSpan(progress, 1);
+            progressBar.Visible = true;
             progressBar.Invalidate();
-            target.Enabled = false; start.Text = "取消检测"; details.Clear(); conclusion.Text = "正在收集证据，请等待各项检查完成。";
-            for (int i = 0; i < 6; i++) { states[i].Text = "待检测"; AppTheme.SetForeground(states[i], AppTheme.Ink); notes[i].Text = "等待检测"; }
+            target.Enabled = false; start.Enabled = true; start.Text = "取消检测"; details.Clear(); conclusion.Text = "正在收集证据，请等待各项检查完成。";
+            for (int i = 0; i < 6; i++)
+            {
+                states[i].Text = "待检测";
+                AppTheme.SetForeground(states[i], AppTheme.Ink);
+                badges[i].BadgeText = "待检测";
+                badges[i].Tone = AppTheme.Subtle;
+                notes[i].Text = "等待检测";
+                hints.SetToolTip(notes[i], "等待检测");
+            }
             cancellation = new CancellationTokenSource();
-            var token = cancellation.Token;
+            var localCancel = cancellation;
+            var token = localCancel.Token;
+            flushTimer.Start();
+            // Check game activity off the UI thread and batch updates at 100ms intervals.
+            Action<DiagnosticUpdate> guardedUpdate = item =>
+            {
+                if (!token.IsCancellationRequested && SteamGameDiscovery.IsSteamGameActive()) localCancel.Cancel();
+                QueueUpdate(item);
+            };
             var watch = Stopwatch.StartNew();
             try
             {
-                var evidence = await Task.Run(() => diagnose(server, Apply, Append, token));
+                var evidence = await Task.Run(() => diagnose(server, guardedUpdate, Append, token));
                 if (!IsDisposed)
                 {
-                    conclusion.Text = evidence.Conclusion(); progress.Text = "检测完成 · 耗时 " + watch.Elapsed.TotalSeconds.ToString("0.0") + " 秒 · 明细如下";
+                    FlushPendingUpdates();
+                    conclusion.Text = evidence.Conclusion();
+                    progress.Text = "检测完成 · 耗时 " + watch.Elapsed.TotalSeconds.ToString("0.0") + " 秒";
                     log("网络诊断：" + evidence.Conclusion().Replace(Environment.NewLine, " "));
+                    SyncAdaptiveHeights();
                 }
             }
             catch (OperationCanceledException)
             {
-                if (!IsDisposed) { conclusion.Text = "检测已取消。部分项目尚未完成，不生成最终故障结论。"; progress.Text = "检测已取消"; MarkIncomplete("已取消"); }
+                if (!IsDisposed) { FlushPendingUpdates(); conclusion.Text = "检测已取消。部分项目尚未完成，不生成最终故障结论。"; progress.Text = "检测已取消"; MarkIncomplete("已取消"); SyncAdaptiveHeights(); }
             }
             catch (Exception ex)
             {
-                if (!IsDisposed) { conclusion.Text = "检测未完成：" + ex.GetBaseException().Message + "。请重试；本次无法给出完整结论。"; progress.Text = "检测未完成"; MarkIncomplete("未完成"); }
+                if (!IsDisposed) { FlushPendingUpdates(); conclusion.Text = "检测未完成：" + ex.GetBaseException().Message + "。请重试；本次无法给出完整结论。"; progress.Text = "检测未完成"; MarkIncomplete("未完成"); SyncAdaptiveHeights(); }
             }
             finally
             {
-                cancellation.Dispose(); cancellation = null;
-                if (!IsDisposed) { start.Text = "重新检测"; target.Enabled = true; }
+                flushTimer.Stop();
+                if (!IsDisposed) FlushPendingUpdates();
+                localCancel.Dispose(); cancellation = null;
+                if (!IsDisposed)
+                {
+                    progressBar.Visible = false;
+                    metaRow.SetColumnSpan(progress, 2);
+                    start.Enabled = true; start.Text = "重新检测"; target.Enabled = true;
+                }
             }
         }
         private void MarkIncomplete(string text)
         {
-            for (int i = 0; i < 6; i++) if (states[i].Text == "检测中" || states[i].Text == "待检测") { states[i].Text = text; notes[i].Text = "该项未完成，不能判断结果"; }
+            for (int i = 0; i < 6; i++)
+            {
+                if (states[i].Text == "检测中" || states[i].Text == "待检测")
+                {
+                    states[i].Text = text;
+                    AppTheme.SetForeground(states[i], AppTheme.Muted);
+                    badges[i].BadgeText = text;
+                    badges[i].Tone = AppTheme.Subtle;
+                    notes[i].Text = "该项未完成，不能判断结果";
+                    hints.SetToolTip(notes[i], notes[i].Text);
+                }
+            }
         }
     }
 }

@@ -115,6 +115,7 @@ namespace SteamDirect
     {
         private readonly Button runButton = new RoundedButton();
         private readonly Button logButton = new RoundedButton();
+        private readonly RoundedButton copyLogButton = new RoundedButton();
         private readonly Button flowToggle, logToggle;
         private readonly CleanupPanel cleanupPanel;
         private readonly DpiLogBox logBox = new DpiLogBox();
@@ -123,6 +124,8 @@ namespace SteamDirect
         internal bool DirectConnectRunning { get { return running; } }
         private readonly StepTimeline timeline = new StepTimeline();
         private readonly Label elapsedLabel = new Label();
+        private readonly StatusBadge heroStatus = new StatusBadge();
+        private readonly StatusBanner statusBanner = new StatusBanner();
         private readonly Motion.Value operationAnimation;
         private readonly System.Windows.Forms.Timer elapsedTimer = new System.Windows.Forms.Timer { Interval = 1000 };
         private long displayedSecond = -1;
@@ -141,11 +144,12 @@ namespace SteamDirect
         private readonly PageHost pageHost = new PageHost();
         private readonly Dictionary<string, Button> navigation = new Dictionary<string, Button>();
         private PageManager pages;
-        private readonly Label operationResult = new Label();
         private readonly OverviewStatus overviewStatus;
 
         private bool startHidden;
         private Action synchronizeSidebar;
+        private Color heroIconTone = AppTheme.Accent;
+        private Panel heroSymbol;
         internal bool IsPreparingPresentation { get; private set; }
 
         internal MainWindow(bool background = false, UserPreferences preferencesOverride = null)
@@ -158,137 +162,224 @@ namespace SteamDirect
             SuspendLayout();
             AppTheme.IsDark = preferences.NightMode;
             AppTheme.TryColor(preferences.ThemeColor, out AppTheme.ThemeColor);
-            Text = "Steam 直连助手 " + AppVersion.Label;
+            Text = "SteamDirect";
             ownedMainIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); Icon = ownedMainIcon;
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
             Font = UiStyle.Body;
             BackColor = AppTheme.Page;
             ForeColor = AppTheme.Ink;
-            ClientSize = new Size(1180, 780);
+            ClientSize = new Size(1120, 740);
             MinimumSize = new Size(UiStyle.MinimumWindowWidth, UiStyle.MinimumWindowHeight);
             StartPosition = FormStartPosition.CenterScreen;
             DoubleBuffered = true;
 
             BuildNavigation();
-            const int actionHeight = 116, metricsHeight = 88, maintenanceHeight = 144;
-            int overviewHeight = UiStyle.HeaderHeight + actionHeight + metricsHeight + maintenanceHeight +
-                2 * UiStyle.ButtonHeight + UiStyle.PagePadding.Vertical;
+            const int heroHeight = 92, metricsHeight = 84, maintenanceHeight = 100, disclosureRowHeight = 46;
+            const int bannerHeight = 44;
+            int baseOverviewHeight = UiStyle.HeaderHeight + heroHeight + 16 + metricsHeight + 16 + maintenanceHeight + 16 +
+                (disclosureRowHeight * 2 + 1) + UiStyle.PagePadding.Vertical;
             overviewStatus = new OverviewStatus();
-            var root = UiStyle.Grid(1, 9);
+            var root = UiStyle.Grid(1, 7);
             root.Padding = UiStyle.PagePadding;
             root.BackColor = AppTheme.Page;
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            foreach (int height in new[] { UiStyle.HeaderHeight, actionHeight, metricsHeight,
-                maintenanceHeight, UiStyle.ButtonHeight,
-                0, UiStyle.ButtonHeight, 0 })
-                root.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            var overview = new ContentViewport(root, overviewHeight);
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.HeaderHeight)); // 0: Header
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));                    // 1: Optional StatusBanner
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, heroHeight + 16));      // 2: Hero Card
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, metricsHeight + 16));   // 3: 3 Bento Status Cards
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, maintenanceHeight + 16)); // 4: Maintenance Card
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, disclosureRowHeight * 2 + 1)); // 5: Grouped Disclosure Card
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));                   // 6: Flexible remainder
+            var overview = new ContentViewport(root, baseOverviewHeight);
             pageHost.Controls.Add(overview);
             pages = new PageManager(pageHost, overview);
-            root.Controls.Add(UiStyle.Header("概览"), 0, 0);
-            var action = UiStyle.Card();
-            action.Margin = new Padding(0, 0, 0, UiStyle.Space20);
-            var actionLayout = UiStyle.Grid(3, 2);
-            actionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiStyle.Space40 + UiStyle.Space12));
-            actionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            actionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 244));
-            actionLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            actionLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            var symbol = new PictureBox { Dock = DockStyle.Fill, Margin = Padding.Empty, TabStop = false };
-            symbol.Paint += (sender, args) =>
-            {
-                int size = UiStyle.Scale(symbol, UiStyle.Space40);
-                var tile = new RectangleF(0, (symbol.Height - size) / 2F, size, size);
-                using (var path = UiStyle.RoundRect(tile, UiStyle.Scale(symbol, UiStyle.Space12)))
-                using (var brush = new SolidBrush(AppTheme.Background(AppTheme.Pill)))
-                    args.Graphics.FillPath(brush, path);
-                UiStyle.DrawIcon(args.Graphics, UiIcon.Connect, RectangleF.Inflate(tile, -size / 5F, -size / 5F), AppTheme.Text(AppTheme.Ink));
-            };
-            actionLayout.Controls.Add(symbol, 0, 0);
-            actionLayout.SetRowSpan(symbol, 2);
-            actionLayout.Controls.Add(new Label
-            {
-                Text = "Steam 直连", Dock = DockStyle.Fill, Margin = Padding.Empty, Font = UiStyle.SectionTitle,
-                ForeColor = AppTheme.Ink, TextAlign = ContentAlignment.MiddleLeft
-            }, 1, 0);
-            runButton.Text = "严格直连并重启 Steam";
-            runButton.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            runButton.Height = UiStyle.LargeButtonHeight;
-            runButton.MinimumSize = new Size(224, UiStyle.ButtonHeight);
-            runButton.Width = 244;
-            runButton.Margin = Padding.Empty;
-            AppTheme.ActionButton(runButton, true);
-            runButton.Font = UiStyle.Button;
-            runButton.Click += async (sender, args) => await RunAsync();
-            actionLayout.Controls.Add(runButton, 2, 0);
-            actionLayout.SetRowSpan(runButton, 2);
 
-            elapsedLabel.Visible = false;
-            elapsedLabel.TextChanged += (sender, args) => elapsedLabel.Visible = elapsedLabel.Text.Length != 0;
+            root.Controls.Add(UiStyle.Header("概览"), 0, 0);
+            root.Controls.Add(statusBanner, 0, 1);
+
+            var action = UiStyle.Card(true);
+            action.Margin = new Padding(0, 0, 0, UiStyle.Space16);
+            var actionLayout = UiStyle.Grid(3, 1);
+            actionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 58));
+            actionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            actionLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 212));
+            actionLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            heroSymbol = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, TabStop = false };
+            heroSymbol.Paint += (sender, args) =>
+            {
+                int size = UiStyle.Scale(heroSymbol, 44);
+                var tile = new RectangleF(0, (heroSymbol.Height - size) / 2F, size, size);
+                args.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using (var path = UiStyle.RoundRect(tile, UiStyle.Scale(heroSymbol, 10)))
+                using (var brush = new SolidBrush(AppTheme.SemanticTint(heroIconTone)))
+                    args.Graphics.FillPath(brush, path);
+                UiStyle.DrawIcon(args.Graphics, UiIcon.Connect, RectangleF.Inflate(tile, -size * .24F, -size * .24F), AppTheme.Text(heroIconTone));
+            };
+            actionLayout.Controls.Add(heroSymbol, 0, 0);
+
+            var heroText = UiStyle.Grid(1, 2);
+            heroText.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
+            heroText.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+            heroText.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            var heroTitleRow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                Margin = Padding.Empty,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false
+            };
+            heroTitleRow.Controls.Add(new Label
+            {
+                Text = "Steam 直连",
+                AutoSize = true,
+                Margin = new Padding(0, UiStyle.Space4, UiStyle.Space8, 0),
+                Font = UiStyle.SectionTitle,
+                ForeColor = AppTheme.Ink
+            });
+            heroStatus.BadgeText = "就绪";
+            heroStatus.Tone = AppTheme.Success;
+            heroStatus.AutoSize = true;
+            heroStatus.Margin = new Padding(0, UiStyle.Space4, 0, 0);
+            heroTitleRow.Controls.Add(heroStatus);
+            heroText.Controls.Add(heroTitleRow, 0, 0);
+
+            elapsedLabel.Text = "等待执行 · 核验通过后重启 Steam";
             elapsedLabel.ForeColor = AppTheme.Muted;
             elapsedLabel.Font = UiStyle.Caption;
             elapsedLabel.Dock = DockStyle.Fill;
             elapsedLabel.Margin = Padding.Empty;
-            elapsedLabel.AutoSize = true;
-            actionLayout.Controls.Add(elapsedLabel, 1, 1);
+            elapsedLabel.AutoEllipsis = true;
+            elapsedLabel.TextAlign = ContentAlignment.MiddleLeft;
+            heroText.Controls.Add(elapsedLabel, 0, 1);
+            actionLayout.Controls.Add(heroText, 1, 0);
+
+            runButton.Text = "严格直连并重启 Steam";
+            runButton.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            runButton.Height = UiStyle.ButtonHeight;
+            runButton.MinimumSize = new Size(188, UiStyle.ButtonHeight);
+            runButton.Width = 204;
+            runButton.Margin = new Padding(UiStyle.Space8, 0, 0, 0);
+            AppTheme.ActionButton(runButton, true);
+            runButton.Font = UiStyle.Button;
+            runButton.Click += async (sender, args) => await RunAsync();
+            actionLayout.Controls.Add(runButton, 2, 0);
+
             action.Controls.Add(actionLayout);
-            root.Controls.Add(action, 0, 1);
-            root.Controls.Add(overviewStatus, 0, 2);
+            root.Controls.Add(action, 0, 2);
+
+            var metricsWrap = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, UiStyle.Space16) };
+            metricsWrap.Controls.Add(overviewStatus);
+            root.Controls.Add(metricsWrap, 0, 3);
 
             cleanupPanel = new CleanupPanel(Log) { Margin = Padding.Empty };
             var maintenance = UiStyle.Card(true);
-            maintenance.Margin = new Padding(0, UiStyle.Space8, 0, UiStyle.Space8);
-            var utility = UiStyle.Grid(1, 2);
-            utility.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.Space24));
-            utility.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            utility.Controls.Add(new Label { Text = "系统维护", Dock = DockStyle.Fill, Margin = Padding.Empty,
-                Font = UiStyle.Subtitle, ForeColor = AppTheme.Ink }, 0, 0);
-            utility.Controls.Add(cleanupPanel, 0, 1);
-            maintenance.Controls.Add(utility);
-            root.Controls.Add(maintenance, 0, 3);
+            maintenance.Margin = new Padding(0, 0, 0, UiStyle.Space16);
+            maintenance.Controls.Add(cleanupPanel);
+            root.Controls.Add(maintenance, 0, 4);
 
-            var flowHeader = UiStyle.CreateDisclosure("直连流程", out flowToggle);
-            var logHeader = UiStyle.CreateDisclosure("操作日志", out logToggle);
-            root.Controls.Add(flowHeader, 0, 4);
-            root.Controls.Add(logHeader, 0, 6);
+            // Grouped macOS Sequoia Disclosure Card (直连流程 + 操作日志)
+            var groupCard = UiStyle.Card(true);
+            groupCard.Padding = new Padding(UiStyle.Space4, UiStyle.Space4, UiStyle.Space4, UiStyle.Space4);
+            var groupGrid = UiStyle.Grid(1, 5);
+            groupGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            groupGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, disclosureRowHeight - 4)); // 0: flowToggle
+            groupGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));                       // 1: timeline
+            groupGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 1));                       // 2: divider
+            groupGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, disclosureRowHeight - 4)); // 3: logToggle
+            groupGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));                       // 4: logArea
+
+            var flowHeader = UiStyle.CreateDisclosure("直连流程", UiIcon.Steps, out flowToggle);
+            var logHeader = UiStyle.CreateDisclosure("操作日志", UiIcon.LogTerminal, out logToggle);
+            groupGrid.Controls.Add(flowHeader, 0, 0);
+            groupGrid.Controls.Add(new InsetRule { Dock = DockStyle.Fill, InsetLeft = 38, InsetRight = UiStyle.Space12 }, 0, 2);
+            groupGrid.Controls.Add(logHeader, 0, 3);
+
+            var timelineWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(UiStyle.Space16, UiStyle.Space8, UiStyle.Space16, UiStyle.Space12), Visible = false };
             timeline.Dock = DockStyle.Fill;
-            timeline.BackColor = AppTheme.Page;
+            timeline.BackColor = AppTheme.Surface;
             timeline.Visible = false;
-            root.Controls.Add(timeline, 0, 5);
+            timelineWrap.Controls.Add(timeline);
+            groupGrid.Controls.Add(timelineWrap, 0, 1);
 
             var logArea = UiStyle.Grid(1, 2);
-            logArea.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.Space40));
+            logArea.Padding = new Padding(UiStyle.Space16, 0, UiStyle.Space16, UiStyle.Space12);
+            logArea.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.Space32 + UiStyle.Space4));
             logArea.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             logArea.Visible = false;
-            root.Controls.Add(logArea, 0, 7);
-            logButton.Text = "打开日志文件";
-            logButton.Dock = DockStyle.Left;
-            logButton.Width = 132;
-            logButton.Margin = Padding.Empty;
-            AppTheme.ActionButton(logButton, false);
-            ((RoundedButton)logButton).TextOnly = true;
-            logArea.Controls.Add(logButton, 0, 0);
-            Action updateOverviewHeight = () => overview.SetMinimumHeight(overviewHeight + (root.RowStyles[5].Height > 0 ? 300 : 0) + (root.RowStyles[7].Height > 0 ? 192 : 0));
+            groupGrid.Controls.Add(logArea, 0, 4);
 
-            Action<string, Button, Control, int, int> toggleSection = (title, button, section, row, height) =>
+            var logToolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Padding.Empty };
+            logButton.Text = "打开日志文件";
+            logButton.Width = 124;
+            logButton.Height = 28;
+            logButton.Margin = new Padding(0, UiStyle.Space4, UiStyle.Space8, 0);
+            logButton.Font = UiStyle.CaptionStrong;
+            AppTheme.ActionButton(logButton, false);
+            copyLogButton.Text = "复制日志";
+            copyLogButton.Icon = UiIcon.Copy;
+            copyLogButton.Width = 120;
+            copyLogButton.Height = 28;
+            copyLogButton.Margin = new Padding(0, UiStyle.Space4, 0, 0);
+            copyLogButton.Font = UiStyle.CaptionStrong;
+            AppTheme.ActionButton(copyLogButton, false);
+            copyLogButton.Click += (s, e) =>
+            {
+                try
+                {
+                    if (logBox.TextLength > 0) Clipboard.SetText(logBox.Text);
+                    copyLogButton.Text = "已复制";
+                    var resetTimer = new System.Windows.Forms.Timer { Interval = 1600 };
+                    resetTimer.Tick += (ts, te) => { resetTimer.Stop(); resetTimer.Dispose(); if (!copyLogButton.IsDisposed) copyLogButton.Text = "复制日志"; };
+                    resetTimer.Start();
+                }
+                catch { }
+            };
+            logToolbar.Controls.Add(logButton);
+            logToolbar.Controls.Add(copyLogButton);
+            logArea.Controls.Add(logToolbar, 0, 0);
+
+            groupCard.Controls.Add(groupGrid);
+            root.Controls.Add(groupCard, 0, 5);
+
+            Action updateOverviewHeight = () =>
+            {
+                float scale = UiStyle.Dpi(root) / 96F;
+                int extraBanner = statusBanner.Visible ? bannerHeight : 0;
+                int extraFlowLogical = (int)Math.Ceiling(groupGrid.RowStyles[1].Height / Math.Max(.5F, scale));
+                int extraLogLogical = (int)Math.Ceiling(groupGrid.RowStyles[4].Height / Math.Max(.5F, scale));
+                int groupTotalLogical = disclosureRowHeight * 2 + 1 + extraFlowLogical + extraLogLogical;
+                root.RowStyles[1].Height = UiStyle.Scale(root, extraBanner);
+                root.RowStyles[5].Height = UiStyle.Scale(root, groupTotalLogical);
+                overview.SetMinimumHeight(baseOverviewHeight + extraBanner + extraFlowLogical + extraLogLogical);
+            };
+            statusBanner.VisibilityChangedByBanner += updateOverviewHeight;
+
+            Action<Button, Control, Control, int, int> toggleSection = (button, wrapper, section, row, height) =>
             {
                 bool expand = !section.Visible;
                 root.SuspendLayout();
+                groupGrid.SuspendLayout();
                 try
                 {
+                    wrapper.Visible = expand;
                     section.Visible = expand;
-                    root.RowStyles[row].Height = expand ? UiStyle.Scale(root, height) : 0;
-                    button.Text = (expand ? "−  " : "+  ") + title;
+                    groupGrid.RowStyles[row].Height = expand ? UiStyle.Scale(groupGrid, height) : 0;
+                    var rounded = button as RoundedButton;
+                    if (rounded != null) rounded.ChevronExpanded = expand;
                     button.AccessibleDescription = expand ? "已展开" : "已收起";
                     updateOverviewHeight();
                 }
-                finally { root.ResumeLayout(true); }
-                if (expand) overview.RevealTop(section, UiStyle.Scale(root, 125));
+                finally
+                {
+                    groupGrid.ResumeLayout(true);
+                    root.ResumeLayout(true);
+                }
+                if (expand) overview.RevealTop(wrapper, UiStyle.Scale(root, 125));
             };
-            flowToggle.Click += (sender, args) => toggleSection("直连流程", flowToggle, timeline, 5, 300);
-            logToggle.Click += (sender, args) => toggleSection("操作日志", logToggle, logArea, 7, 192);
+            flowToggle.Click += (sender, args) => toggleSection(flowToggle, timelineWrap, timeline, 1, 316);
+            logToggle.Click += (sender, args) => toggleSection(logToggle, logArea, logArea, 4, 212);
 
             logButton.Click += async (s, e) =>
             {
@@ -320,12 +411,12 @@ namespace SteamDirect
             logBox.Multiline = true;
             logBox.ReadOnly = true;
             logBox.ScrollBars = ScrollBars.Vertical;
-            logBox.BackColor = AppTheme.Page;
+            logBox.BackColor = AppTheme.Surface;
             logBox.ForeColor = AppTheme.Muted;
-            logBox.Font = UiStyle.Body;
+            logBox.Font = UiStyle.MonoCaption;
             logBox.BorderStyle = BorderStyle.None;
             logBox.AccessibleName = "操作记录";
-            logArea.Controls.Add(new NativeScrollFrame(logBox) { BackColor = AppTheme.Page }, 0, 1);
+            logArea.Controls.Add(new NativeScrollFrame(logBox) { BackColor = AppTheme.Surface }, 0, 1);
             operationAnimation = new Motion.Value(this, 0F, () =>
             {
                 if (!running || !Visible || WindowState == FormWindowState.Minimized || !Motion.Allowed) return;
@@ -384,82 +475,112 @@ namespace SteamDirect
 
         private void BuildNavigation()
         {
-            var shell = UiStyle.Grid(2, 2);
+            var shell = UiStyle.Grid(2, 1);
             shell.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiStyle.CollapsedSidebarWidth));
             shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            shell.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.StatusBarHeight));
-            var rail = UiStyle.Grid(1, 6);
+
+            var rail = UiStyle.Grid(1, 5);
             rail.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            rail.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.AppHeaderHeight));
-            for (int i = 0; i < 3; i++) rail.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.Space48));
+            rail.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.Space48 + UiStyle.Space8));
+            for (int i = 0; i < 3; i++) rail.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             rail.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            rail.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.StatusBarHeight));
+
             var brand = UiStyle.Grid(3, 1);
-            brand.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiStyle.Space40));
-            brand.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiStyle.Space40));
+            brand.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 44));
+            brand.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 36));
             brand.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             brand.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            var mascot = new PictureBox { Image = Icon.ToBitmap(), Dock = DockStyle.Fill,
-                SizeMode = PictureBoxSizeMode.Zoom, TabStop = false, Margin = new Padding(0, UiStyle.Space8, UiStyle.Space8, UiStyle.Space8) };
+
+            Image rawMascot = null;
             using (var stream = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("SteamDirect.Mascot"))
                 if (stream != null)
                     using (var source = Image.FromStream(stream))
+                        rawMascot = new Bitmap(source, 128, 128);
+            var mascot = new PictureBox { Dock = DockStyle.Fill, TabStop = false, Margin = Padding.Empty };
+            mascot.Paint += (sender, args) =>
+            {
+                int size = UiStyle.Scale(mascot, 28);
+                var tile = new RectangleF(UiStyle.Scale(mascot, 4), (mascot.Height - size) / 2F, size, size);
+                args.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                args.Graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                using (var path = UiStyle.RoundRect(tile, UiStyle.Scale(mascot, 7)))
+                {
+                    if (rawMascot != null)
                     {
-                        mascot.Image.Dispose();
-                        // Retain a small, high-DPI-sized raster for the navigation.
-                        mascot.Image = new Bitmap(source, 256, 256);
+                        var state = args.Graphics.Save();
+                        args.Graphics.SetClip(path);
+                        args.Graphics.DrawImage(rawMascot, tile);
+                        args.Graphics.Restore(state);
                     }
-            mascot.Disposed += (sender, args) => mascot.Image.Dispose();
+                    else
+                    {
+                        using (var brush = new SolidBrush(AppTheme.Background(AppTheme.Accent)))
+                            args.Graphics.FillPath(brush, path);
+                        UiStyle.DrawIcon(args.Graphics, UiIcon.Connect, RectangleF.Inflate(tile, -size * .2F, -size * .2F), Color.White);
+                    }
+                    using (var rim = new Pen(Color.FromArgb(AppTheme.IsDark ? 35 : 22, AppTheme.IsDark ? Color.White : Color.Black)))
+                        args.Graphics.DrawPath(rim, path);
+                }
+            };
+            mascot.Disposed += (sender, args) => { if (rawMascot != null) rawMascot.Dispose(); };
+            var brandText = new Label
+            {
+                Text = "SteamDirect",
+                Dock = DockStyle.Fill,
+                Margin = new Padding(UiStyle.Space4, 0, 0, 0),
+                TextAlign = ContentAlignment.MiddleLeft,
+                Font = UiStyle.Subtitle,
+                ForeColor = AppTheme.Ink,
+                AutoEllipsis = true
+            };
+            var toggle = new RoundedButton
+            {
+                Icon = UiIcon.Sidebar,
+                IconOnly = true,
+                TextOnly = true,
+                Dock = DockStyle.Fill,
+                Margin = new Padding(0, UiStyle.Space12, 0, UiStyle.Space12),
+                AccessibleName = "折叠侧边栏"
+            };
+            AppTheme.ActionButton(toggle, false);
+            brand.Controls.Add(toggle, 0, 0);
             brand.Controls.Add(mascot, 1, 0);
-            var brandText = new Label { Text = "SteamDirect", Dock = DockStyle.Fill,
-                Margin = Padding.Empty, TextAlign = ContentAlignment.MiddleLeft, Font = UiStyle.BodyStrong };
             brand.Controls.Add(brandText, 2, 0);
             rail.Controls.Add(brand, 0, 0);
-            string[] pages = { "概览", "网络诊断", "设置" };
+
+            string[] pageNames = { "概览", "网络诊断", "设置" };
             UiIcon[] icons = { UiIcon.Home, UiIcon.Network, UiIcon.Settings };
-            for (int i = 0; i < pages.Length; i++)
+            for (int i = 0; i < pageNames.Length; i++)
             {
-                string page = pages[i];
-                var button = new RoundedButton { Text = page, Dock = DockStyle.Fill, Margin = new Padding(0, UiStyle.Space4, 0, UiStyle.Space4),
-                    AccessibleName = page + "页面", TabIndex = i, Icon = icons[i], CornerRadius = UiStyle.NavigationRadius };
+                string page = pageNames[i];
+                var button = new RoundedButton
+                {
+                    Text = page,
+                    Dock = DockStyle.Fill,
+                    Margin = new Padding(0, 2, 0, 2),
+                    AccessibleName = page + "页面",
+                    TabIndex = i,
+                    Icon = icons[i],
+                    CornerRadius = UiStyle.NavigationRadius
+                };
                 AppTheme.ActionButton(button, false);
-                button.Font = UiStyle.Body;
+                button.Font = UiStyle.BodyStrong;
                 button.Click += (sender, args) => NavigateTo(page);
                 navigation.Add(page, button);
                 rail.Controls.Add(button, 0, i + 1);
             }
-            var version = new Label { Text = AppVersion.Label, ForeColor = AppTheme.Subtle,
-                Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = UiStyle.Caption };
-            rail.Controls.Add(version, 0, 5);
-            var sidebar = new Panel { Width = UiStyle.SidebarWidth, BackColor = AppTheme.Rail, Margin = Padding.Empty };
-            sidebar.Padding = new Padding(UiStyle.Space12, 0, UiStyle.Space12, 0);
+
+            // No version label in sidebar (single canonical version lives in Settings -> About).
+            var sidebar = new SidebarPanel { Width = UiStyle.SidebarWidth, BackColor = AppTheme.Rail, Margin = Padding.Empty };
+            sidebar.Padding = new Padding(10, 0, 10, 0);
             sidebar.Controls.Add(rail);
             rail.Dock = DockStyle.None;
             Action fitRail = () => rail.SetBounds(sidebar.Padding.Left, 0,
                 Math.Max(1, UiStyle.Scale(sidebar, UiStyle.SidebarWidth) - sidebar.Padding.Horizontal), sidebar.Height);
 
-            var toggle = new RoundedButton { Icon = UiIcon.Sidebar, IconOnly = true, Dock = DockStyle.Fill,
-                Margin = new Padding(0, UiStyle.Space4, 0, UiStyle.Space4), AccessibleName = "折叠侧边栏" };
-            AppTheme.ActionButton(toggle, false);
-            toggle.BackColor = AppTheme.Rail;
-            brand.Controls.Add(toggle, 0, 0);
             shell.Controls.Add(pageHost, 1, 0);
 
-            var footer = new SectionRule { Dock = DockStyle.Fill, BackColor = AppTheme.Page,
-                Margin = Padding.Empty, Padding = new Padding(UiStyle.Space24, 1, UiStyle.Space24, 0) };
-            operationResult.Text = "就绪";
-            operationResult.Dock = DockStyle.Fill;
-            operationResult.AutoEllipsis = true;
-            operationResult.TextAlign = ContentAlignment.MiddleLeft;
-            operationResult.Font = UiStyle.Caption;
-            operationResult.ForeColor = AppTheme.Muted;
-            operationResult.AccessibleName = "操作状态";
-            footer.Controls.Add(operationResult);
-            shell.Controls.Add(footer, 1, 1);
-
-            Action alignFooter = () => footer.Padding = new Padding(pageHost.RailOffset + UiStyle.Scale(shell, UiStyle.Space24),
-                footer.Padding.Top, footer.Padding.Right, 0);
             var hints = new FluentTooltip();
             sidebar.Disposed += (sender, args) => hints.Dispose();
             foreach (var item in navigation) hints.SetToolTip(item.Value, item.Key);
@@ -485,7 +606,6 @@ namespace SteamDirect
                 toggle.SidebarProgress = progress;
                 toggle.Invalidate();
 
-                // Keep native child windows stationary until the rail reaches its destination.
                 int offset = width - compact;
                 if (progress != (appliedCollapse ? 1F : 0F)) { pageHost.PreviewRail(offset); return; }
                 if (pageHost.RailOffset == offset) { pageHost.EndPreview(); return; }
@@ -494,7 +614,6 @@ namespace SteamDirect
                     pageHost.RailOffset = offset;
                     pageHost.FitPage(pageHost.ActivePage);
                     pageHost.EndPreview();
-                    alignFooter();
                 }
             });
             Action updateRail = () =>
@@ -506,19 +625,17 @@ namespace SteamDirect
                 appliedCollapse = sidebarCollapsed;
                 toggle.AccessibleName = appliedCollapse ? "展开侧边栏" : "折叠侧边栏";
                 hints.SetToolTip(toggle, toggle.AccessibleName);
-                mascot.Visible = brandText.Visible = version.Visible = !appliedCollapse;
+                mascot.Visible = brandText.Visible = !appliedCollapse;
                 foreach (RoundedButton link in navigation.Values) link.IconOnly = appliedCollapse;
             };
             synchronizeSidebar = () =>
             {
                 updateRail();
                 railMotion.Set(appliedCollapse ? 1F : 0F);
-                // The host includes the space revealed when the rail retracts.
                 int reserve = UiStyle.Scale(shell, UiStyle.CollapsedSidebarWidth);
                 if (shell.ColumnStyles[0].Width != reserve) shell.ColumnStyles[0].Width = reserve;
                 sidebar.Width = UiStyle.Scale(shell, appliedCollapse ? UiStyle.CollapsedSidebarWidth : UiStyle.SidebarWidth);
                 pageHost.RailOffset = sidebar.Width - reserve;
-                alignFooter();
                 pageHost.FitPage(pageHost.ActivePage);
                 sidebar.Height = shell.Height;
                 fitRail();
@@ -582,7 +699,9 @@ namespace SteamDirect
             if (pages.Navigate(page, () => CreatePage(page)))
             {
                 SelectNavigation(page);
-                if (page == "概览")
+                bool onOverview = page == "概览";
+                cleanupPanel.SetWindowActive(onOverview && ActiveForm == this && Visible && WindowState != FormWindowState.Minimized);
+                if (onOverview)
                 {
                     overviewStatus.RequestRefresh();
                 }
@@ -719,7 +838,7 @@ namespace SteamDirect
         private void SaveSettings(SettingsWindow dialog)
         {
                 if (savingSettings) return;
-                savingSettings = true; dialog.SetSaving(true);
+                savingSettings = true;
                 try
                 {
                     if (!dialog.ValidateThemeColor()) return;
@@ -739,7 +858,7 @@ namespace SteamDirect
                     dialog.ShowSaved();
                 }
                 catch (Exception ex) { NoticeDialog.Show(this, "设置未能全部保存：" + ex.Message, "设置", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-                finally { savingSettings = false; if (!dialog.IsDisposed) dialog.SetSaving(false); }
+                finally { savingSettings = false; }
         }
 
         private void Log(string message)
@@ -769,9 +888,22 @@ namespace SteamDirect
         {
             if (IsDisposed) return;
             if (InvokeRequired) { BeginInvoke(new Action<string>(Status), message); return; }
-            operationResult.Text = message;
-            AppTheme.SetForeground(operationResult, message.StartsWith("已停止") ? AppTheme.Error :
-                message.StartsWith("完成") ? AppTheme.Success : AppTheme.Ink);
+            bool stopped = message.StartsWith("已停止");
+            bool done = message.StartsWith("完成");
+            bool waiting = message.StartsWith("就绪");
+            Color tone = stopped ? AppTheme.Error : done ? AppTheme.Success : waiting ? AppTheme.Success : AppTheme.Accent;
+            heroIconTone = stopped ? AppTheme.Error : done ? AppTheme.Success : AppTheme.Accent;
+            if (heroSymbol != null) heroSymbol.Invalidate();
+            heroStatus.BadgeText = stopped ? "已停止" : done ? "已完成" : waiting ? "就绪" : "运行中";
+            heroStatus.Tone = tone;
+            if (stopped || done)
+            {
+                statusBanner.ShowMessage(message, tone, done);
+            }
+            else if (waiting)
+            {
+                statusBanner.Dismiss();
+            }
         }
 
         internal void AdvanceStep(int index, string message)
@@ -781,7 +913,8 @@ namespace SteamDirect
             timeline.Failed = false;
             timeline.AccessibleDescription = "第 " + (index + 1) + " 步，" + message;
             if (timeline.Visible) timeline.Invalidate();
-            elapsedLabel.Text = "第 " + (index + 1) + " / " + timeline.StepCount + " 步";
+            elapsedLabel.Font = UiStyle.MonoCaption;
+            elapsedLabel.Text = "第 " + (index + 1) + " / " + timeline.StepCount + " 步 · " + message;
             Status(message);
         }
 
@@ -794,7 +927,14 @@ namespace SteamDirect
             if (success) timeline.ActiveStep = timeline.StepCount;
             timeline.AccessibleDescription = success ? "直连流程已完成" : "直连流程已停止";
             timeline.Invalidate();
+            elapsedLabel.Font = UiStyle.MonoCaption;
             elapsedLabel.Text = (success ? "已完成" : "已停止") + "  ·  耗时 " + operationWatch.Elapsed.ToString(@"mm\:ss");
+        }
+
+        private sealed class DirectConnectPreparation
+        {
+            internal string SteamPath;
+            internal ProxyAppShutdown.DetectionResult Detection;
         }
 
         private async Task RunAsync()
@@ -813,10 +953,28 @@ namespace SteamDirect
                 cleanupPanel.AllowCleanup(false);
                 runButton.Text = "正在执行，请稍候…";
                 Log("开始直连流程。");
-                await Task.Run(() => RunWorkflow());
+                var preparation = await Task.Run(() => PrepareDirectConnect());
+                HashSet<string> approvedApps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (preparation.Detection.HasRunningApps)
+                {
+                    string message = ProxyAppShutdown.BuildConfirmationMessage(preparation.Detection);
+                    string appList = ProxyAppShutdown.FormatAppList(preparation.Detection);
+                    DialogResult choice = NoticeDialog.Show(this, message, "确认关闭需代理软件",
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Warning, "同意并关闭", "取消");
+                    if (choice != DialogResult.Yes)
+                    {
+                        Log("用户未同意关闭以下需代理软件，已取消直连：" + appList);
+                        FinishProgress(false);
+                        Status("已停止 · 已取消关闭代理软件");
+                        return;
+                    }
+                    Log("用户已同意关闭以下需代理软件及其后台进程：" + appList);
+                    approvedApps = new HashSet<string>(preparation.Detection.ApprovedNames, StringComparer.OrdinalIgnoreCase);
+                }
+                await Task.Run(() => ExecuteDirectConnect(preparation.SteamPath, approvedApps));
                 FinishProgress(true);
                 Status("完成 · Steam 已重新启动");
-                Log("成功：本机代理检查通过，Steam 进程已启动。");
+                Log("成功：已核验范围内代理检查通过，Steam 进程已启动。");
             }
             catch (Exception ex)
             {
@@ -835,7 +993,7 @@ namespace SteamDirect
             }
         }
 
-        private void RunWorkflow()
+        private DirectConnectPreparation PrepareDirectConnect()
         {
             AdvanceStep(0, "检查 Steam 和游戏状态...");
             if (IsProcessRunning("GameOverlayUI") || SteamGameDiscovery.IsSteamGameActive())
@@ -847,57 +1005,68 @@ namespace SteamDirect
 
             using (SteamTrust.OpenVerified(steamPath)) { }
             ProxySettings.CheckPrerequisites();
+            ProxySettings.CheckMachineWinInetPolicy();
+            var detection = ProxyAppShutdown.DetectRunning();
+            return new DirectConnectPreparation { SteamPath = steamPath, Detection = detection };
+        }
+
+        private void ExecuteDirectConnect(string steamPath, HashSet<string> approvedApps)
+        {
             var session = new ProxySession(ProxySession.BackupPath, new WindowsProxyAccess());
             var ports = session.LocalProxyPorts;
             Action verifyDirect = () => ProxySettings.CheckDirect(ports);
             Log("已保存恢复点，开始本机严格直连检查。");
             try
             {
-            AdvanceStep(1, "正在关闭应用和 FlClash…");
-            ProxyAppShutdown.Run(Log);
-            ExitFlClash();
-            Log("FlClash 主程序已退出或原本未运行。");
-
-            AdvanceStep(2, "正在清除并检查代理...");
-            ProxySettings.CheckProxyProcesses();
-            ProxySettings.SetWinInetDirect();
-            Log("系统代理已关闭。");
-            ProxySettings.CleanLocalEnvironmentProxy(Log);
-            verifyDirect();
-            Log("代理、端口、VPN、出口路由与 DNS 检查通过。");
-
-            AdvanceStep(3, "正在关闭 Steam...");
-            ShutdownSteam(steamPath);
-
-            AdvanceStep(4, "启动前再次检查代理...");
-            ProxySession.VerifyStable(verifyDirect, () => Thread.Sleep(450));
-            Log("连续复检通过，准备启动 Steam。");
-
-            var start = new ProcessStartInfo(steamPath);
-            start.WorkingDirectory = Path.GetDirectoryName(steamPath);
-            start.UseShellExecute = false;
-            foreach (string name in ProxySettings.ProxyVariableNames)
-                start.EnvironmentVariables.Remove(name);
-            using (SteamTrust.OpenVerified(steamPath))
-                ProxySession.VerifyAndLaunch(() =>
-                {
+                AdvanceStep(1, "正在关闭应用和 FlClash…");
+                if (approvedApps != null && approvedApps.Count > 0)
+                    ProxyAppShutdown.CloseApproved(approvedApps, Log);
+                else
                     ProxyAppShutdown.CheckStopped();
-                    verifyDirect();
-                    if (SteamGameDiscovery.IsSteamGameActive())
-                        throw new InvalidOperationException("游戏已启动或无法确认游戏状态，已取消重启。");
-                }, () =>
-                {
-                    AdvanceStep(4, "正在启动 Steam…");
-                    using (Process launched = Process.Start(start))
+                ExitFlClash();
+                Log("FlClash 主程序已退出或原本未运行。");
+
+                AdvanceStep(2, "正在清除并检查代理...");
+                ProxySettings.CheckProxyProcesses();
+                ProxySettings.SetWinInetDirect();
+                Log("系统代理已关闭（含代理服务器、旁路与自动配置脚本）。");
+                ProxySettings.CleanLocalEnvironmentProxy(Log);
+                verifyDirect();
+                Log("代理、端口、VPN、出口路由与 DNS 检查通过。");
+                Log(ProxySettings.VerificationScopeSummary);
+
+                AdvanceStep(3, "正在关闭 Steam...");
+                ShutdownSteam(steamPath);
+
+                AdvanceStep(4, "启动前再次检查代理...");
+                ProxySession.VerifyStable(verifyDirect, () => Thread.Sleep(450));
+                Log("连续复检通过，准备启动 Steam。");
+
+                var start = new ProcessStartInfo(steamPath);
+                start.WorkingDirectory = Path.GetDirectoryName(steamPath);
+                start.UseShellExecute = false;
+                foreach (string name in ProxySettings.ProxyVariableNames)
+                    start.EnvironmentVariables.Remove(name);
+                using (SteamTrust.OpenVerified(steamPath))
+                    ProxySession.VerifyAndLaunch(() =>
                     {
-                        if (launched == null) throw new InvalidOperationException("Steam 启动请求失败。");
-                        Log("Steam 进程启动请求已提交，PID=" + launched.Id);
-                        if (launched.WaitForExit(2000) && !IsSteamClientRunning(steamPath))
-                            throw new InvalidOperationException("Steam 启动后立即退出，退出码：" + launched.ExitCode + "。");
-                        Log("已确认 Steam 客户端进程正在运行。");
-                    }
-                });
-            session.Complete();
+                        ProxyAppShutdown.CheckStopped();
+                        verifyDirect();
+                        if (SteamGameDiscovery.IsSteamGameActive())
+                            throw new InvalidOperationException("游戏已启动或无法确认游戏状态，已取消重启。");
+                    }, () =>
+                    {
+                        AdvanceStep(4, "正在启动 Steam…");
+                        using (Process launched = Process.Start(start))
+                        {
+                            if (launched == null) throw new InvalidOperationException("Steam 启动请求失败。");
+                            Log("Steam 进程启动请求已提交，PID=" + launched.Id);
+                            if (launched.WaitForExit(2000) && !IsSteamClientRunning(steamPath))
+                                throw new InvalidOperationException("Steam 启动后立即退出，退出码：" + launched.ExitCode + "。");
+                            Log("已确认 Steam 客户端进程正在运行。");
+                        }
+                    });
+                session.Complete();
             }
             catch (Exception failure)
             {
@@ -910,12 +1079,16 @@ namespace SteamDirect
             }
             // Steam is live. Never restore proxy settings underneath the running client.
             AdvanceStep(5, "正在复核 Steam 启动后的直连状态…");
-            try { verifyDirect(); }
+            try
+            {
+                ProxyAppShutdown.CheckStopped();
+                verifyDirect();
+            }
             catch (Exception ex)
             {
                 throw new InvalidOperationException("Steam 已启动，直连复检未通过：" + ex.Message, ex);
             }
-            Log("Steam 启动后直连复检通过。");
+            Log("Steam 启动后直连复检通过。" + ProxySettings.VerificationScopeSummary);
         }
 
         private void ExitFlClash()
@@ -1043,13 +1216,42 @@ namespace SteamDirect
         }
     }
 
+    internal sealed class SidebarPanel : Panel
+    {
+        internal SidebarPanel() { DoubleBuffered = true; ResizeRedraw = true; }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using (var pen = new Pen(AppTheme.Divider))
+                e.Graphics.DrawLine(pen, Width - 1, 0, Width - 1, Height);
+        }
+    }
+
     internal class RoundedPanel : Panel
     {
         internal float CornerRadius = UiStyle.CardRadius;
+        internal bool EnableHoverLift;
+        private bool hovered;
         internal RoundedPanel()
         {
             DoubleBuffered = true;
             ResizeRedraw = true;
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            if (EnableHoverLift && !hovered) { hovered = true; Invalidate(); }
+            base.OnMouseEnter(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            if (EnableHoverLift && hovered && !ClientRectangle.Contains(PointToClient(Cursor.Position)))
+            {
+                hovered = false;
+                Invalidate();
+            }
+            base.OnMouseLeave(e);
         }
 
         protected override void OnPaintBackground(PaintEventArgs e)
@@ -1057,11 +1259,24 @@ namespace SteamDirect
             e.Graphics.Clear(UiStyle.ParentSurface(this));
             if (Width < 2 || Height < 2) return;
 
-            using (var outline = UiStyle.RoundRect(new RectangleF(.5F, .5F, Width - 1, Height - 1), CornerRadius * UiStyle.Dpi(this) / 96F))
+            float radius = CornerRadius * UiStyle.Dpi(this) / 96F;
+            var rect = new RectangleF(.5F, .5F, Width - 1, Height - 1);
+            Color fillColor = hovered && EnableHoverLift ? AppTheme.SurfaceHover : BackColor;
+            using (var outline = UiStyle.RoundRect(rect, radius))
             {
                 e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                using (var fill = new SolidBrush(BackColor)) e.Graphics.FillPath(fill, outline);
-                using (var border = new Pen(AppTheme.Edge)) e.Graphics.DrawPath(border, outline);
+                using (var fill = new SolidBrush(fillColor)) e.Graphics.FillPath(fill, outline);
+                if (!AppTheme.IsDark && AppTheme.CardShadowLine.A > 0)
+                {
+                    using (var shadow = new Pen(AppTheme.CardShadowLine))
+                        e.Graphics.DrawLine(shadow, rect.Left + radius, rect.Bottom, rect.Right - radius, rect.Bottom);
+                }
+                if (AppTheme.IsDark && AppTheme.TopHighlight.A > 0)
+                {
+                    using (var highlight = new Pen(AppTheme.TopHighlight))
+                        e.Graphics.DrawLine(highlight, rect.Left + radius, rect.Top + 1F, rect.Right - radius, rect.Top + 1F);
+                }
+                using (var border = new Pen(AppTheme.Divider)) e.Graphics.DrawPath(border, outline);
             }
         }
     }
@@ -1083,7 +1298,7 @@ namespace SteamDirect
         private readonly string[] titles = { "准备检查", "关闭应用与代理", "核验本机代理", "退出 Steam", "复检并启动", "完成检查" };
         private readonly string[] descriptions = { "路径与游戏状态", "关闭应用和代理", "系统代理与内核", "等待正常退出", "再次核验后启动", "临时文件单独清理" };
         internal int StepCount { get { return titles.Length; } }
-        internal StepTimeline() { DoubleBuffered = true; BackColor = AppTheme.Page; TabStop = false; AccessibleName = "直连执行步骤"; }
+        internal StepTimeline() { DoubleBuffered = true; BackColor = AppTheme.Surface; TabStop = false; AccessibleName = "直连执行步骤"; }
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
@@ -1099,21 +1314,21 @@ namespace SteamDirect
             {
                 for (int i = 0; i < titles.Length; i++)
                 {
-                    float y = 18 + i * gap;
+                    float y = 20 + i * gap;
                     bool done = ActiveStep > i;
                     bool active = ActiveStep == i;
-                    Color accent = active && Failed ? AppTheme.Error : done ? AppTheme.Success : AppTheme.Accent;
+                    Color accent = active && Failed ? AppTheme.Text(AppTheme.Error) : done ? AppTheme.Text(AppTheme.Success) : AppTheme.Background(AppTheme.Accent);
                     if (i < titles.Length - 1)
                     {
-                        using (var line = new Pen(done ? AppTheme.Success : AppTheme.Edge, 2))
-                            g.DrawLine(line, 18, y + 16, 18, y + gap - 16);
+                        using (var line = new Pen(done ? AppTheme.Text(AppTheme.Success) : AppTheme.Edge, 2))
+                            g.DrawLine(line, 18, y + 15, 18, y + gap - 15);
                     }
-                    using (var fill = new SolidBrush(done || active && Failed ? accent : active ? AppTheme.Background(AppTheme.Accent) : AppTheme.Background(AppTheme.Pill)))
-                        g.FillEllipse(fill, 5, y - 13, 26, 26);
+                    using (var fill = new SolidBrush(done || active ? accent : AppTheme.Background(AppTheme.Pill)))
+                        g.FillEllipse(fill, 6, y - 12, 24, 24);
                     using (var white = new Pen(active && !Failed ? AppTheme.AccentForeground : Color.White, 2))
                     {
-                        if (done) g.DrawLines(white, new PointF[] { new PointF(12, y), new PointF(16, y + 4), new PointF(24, y - 5) });
-                        else if (active && !Failed) g.DrawArc(white, 11, y - 7, 14, 14, Angle, 245);
+                        if (done) g.DrawLines(white, new PointF[] { new PointF(12.5F, y), new PointF(16, y + 3.5F), new PointF(23.5F, y - 4.5F) });
+                        else if (active && !Failed) g.DrawArc(white, 11.5F, y - 6.5F, 13, 13, Angle, 245);
                         else if (active)
                         {
                             g.DrawLine(white, 14, y - 4, 22, y + 4);
@@ -1121,9 +1336,9 @@ namespace SteamDirect
                         }
                         else g.DrawString((i + 1).ToString(), small, muted, 14, y - 8);
                     }
-                    using (var titleBrush = new SolidBrush(AppTheme.Text(active || done ? accent : AppTheme.Ink)))
-                        g.DrawString(titles[i], normal, titleBrush, 42, y - 15);
-                    g.DrawString(active ? (Failed ? "已停止 · 查看原因" : "正在处理…") : done ? (i == titles.Length - 1 ? "已结束，结果见日志" : "已完成") : descriptions[i], small, muted, 42, y + 7);
+                    using (var titleBrush = new SolidBrush(active || done ? (active && !Failed ? AppTheme.Text(AppTheme.Accent) : accent) : AppTheme.Text(AppTheme.Ink)))
+                        g.DrawString(titles[i], normal, titleBrush, 42, y - 14);
+                    g.DrawString(active ? (Failed ? "已停止 · 查看原因" : "正在处理…") : done ? (i == titles.Length - 1 ? "已结束，结果见日志" : "已完成") : descriptions[i], small, muted, 42, y + 6);
                 }
             }
         }

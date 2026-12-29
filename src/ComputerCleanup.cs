@@ -222,44 +222,76 @@ namespace SteamDirect
     }
     internal sealed class CleanupPanel : UserControl
     {
-        private readonly Label memory = new Label(), files = new Label(), note = new Label();
+        private readonly Label metadata = new Label(), note = new Label();
         private readonly Button clean = new RoundedButton();
         private readonly ToolTip details = new FluentTooltip();
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
         private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         private readonly Action<string> log;
         private readonly TempCleaner cleaner = new TempCleaner();
+        private string memoryText = "读取中", filesText = "未扫描";
         private bool busy, allowed = true;
         internal CleanupPanel(Action<string> saveLog)
         {
-            log = saveLog; Dock = DockStyle.Fill; Margin = new Padding(0, UiStyle.Gap, 0, 0);
-            var layout = UiStyle.Grid(3, 2);
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
+            log = saveLog;
+            Dock = DockStyle.Fill;
+            Margin = Padding.Empty;
+            var layout = UiStyle.Grid(2, 3);
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 176));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.ButtonHeight));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.Space24));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.Space20));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            memory.Text = "内存占用：读取中"; files.Text = "临时文件：未扫描";
-            memory.Dock = files.Dock = DockStyle.Fill;
-            memory.Margin = files.Margin = Padding.Empty;
-            memory.Font = files.Font = UiStyle.Caption;
-            memory.TextAlign = files.TextAlign = ContentAlignment.MiddleLeft;
-            layout.Controls.Add(memory, 0, 0); layout.Controls.Add(files, 1, 0);
-            note.Text = "仅扫描 SteamDirect 自有临时目录 · 保留最近 7 天";
-            note.Dock = DockStyle.Fill; note.Margin = Padding.Empty; note.AutoEllipsis = true; note.Font = UiStyle.Caption; note.ForeColor = AppTheme.Muted;
-            layout.Controls.Add(note, 0, 1); layout.SetColumnSpan(note, 3);
-            clean.Text = "扫描过期临时文件"; clean.Dock = DockStyle.Fill;
-            clean.Margin = Padding.Empty;
+
+            var title = new Label
+            {
+                Text = "系统维护",
+                Dock = DockStyle.Fill,
+                Margin = Padding.Empty,
+                Font = UiStyle.Subtitle,
+                ForeColor = AppTheme.Ink,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            metadata.Text = "内存占用 读取中  ·  临时文件 未扫描";
+            metadata.Dock = DockStyle.Fill;
+            metadata.Margin = Padding.Empty;
+            metadata.Font = UiStyle.MonoCaption;
+            metadata.ForeColor = AppTheme.Ink;
+            metadata.TextAlign = ContentAlignment.MiddleLeft;
+            metadata.AutoEllipsis = true;
+
+            note.Text = "仅扫描 SteamDirect 自有临时目录，保留最近 7 天";
+            note.Dock = DockStyle.Fill;
+            note.Margin = new Padding(0, 2, UiStyle.Space12, 0);
+            note.AutoEllipsis = true;
+            note.Font = UiStyle.Caption;
+            note.ForeColor = AppTheme.Muted;
+            note.TextAlign = ContentAlignment.MiddleLeft;
+
+            clean.Text = "扫描过期临时文件";
+            clean.Dock = DockStyle.None;
+            clean.Anchor = AnchorStyles.Right;
+            clean.Size = new Size(176, UiStyle.CompactHeight);
+            clean.Margin = new Padding(UiStyle.Space8, 0, 0, 0);
             AppTheme.ActionButton(clean, false);
-            ((RoundedButton)clean).TextOnly = true;
             clean.Click += async (sender, args) => await CleanAsync();
-            layout.Controls.Add(clean, 2, 0);
+
+            layout.Controls.Add(title, 0, 0);
+            layout.Controls.Add(metadata, 0, 1);
+            layout.Controls.Add(note, 0, 2);
+            layout.Controls.Add(clean, 1, 0);
+            layout.SetRowSpan(clean, 3);
             Controls.Add(layout);
             timer.Interval = 5000;
             timer.Tick += (sender, args) =>
             {
                 if (Motion.IsGaming == null || !Motion.IsGaming()) UpdateMemory();
             };
+        }
+
+        private void RefreshMetadata()
+        {
+            metadata.Text = "内存占用 " + memoryText + "  ·  临时文件 " + filesText;
         }
 
         private bool windowActive;
@@ -283,8 +315,9 @@ namespace SteamDirect
 
         private void UpdateMemory()
         {
-            try { memory.Text = "内存占用：" + ComputerStatus.MemoryPercent() + "%"; }
-            catch { memory.Text = "内存占用：不可用"; }
+            try { memoryText = ComputerStatus.MemoryPercent() + "%"; }
+            catch { memoryText = "不可用"; }
+            RefreshMetadata();
         }
         private static bool GameRunning()
         {
@@ -300,8 +333,9 @@ namespace SteamDirect
                 var token = lifetime.Token;
                 var preview = await Task.Run(() => cleaner.Scan(DateTime.UtcNow, token));
                 if (IsDisposed || !allowed) return;
-                files.Text = preview.Files == 0 ? "临时文件：无可清理项" : "可清理：" + preview.Files + " 个 · " + preview.SizeText;
-                details.SetToolTip(files, preview.Details());
+                filesText = preview.Files == 0 ? "无可清理项" : preview.Files + " 个 (" + preview.SizeText + ")";
+                RefreshMetadata();
+                details.SetToolTip(metadata, preview.Details());
                 note.Text = preview.Limited ? "扫描达到上限，当前结果仅含已检查的文件。" :
                     preview.Files > 0 ? "请核对文件清单。" :
                     preview.Recent > 0 ? "找到 " + preview.Recent + " 个近期临时文件，已保留。" :
@@ -310,31 +344,45 @@ namespace SteamDirect
                 if (preview.Files == 0) return;
                 var listing = new StringBuilder();
                 foreach (var item in preview.Items) listing.AppendLine(item.Path + "  (" + item.Length + " B)");
-                using (var dialog = new DesktopForm { Text = "确认手动清理", Size = new Size(640, 440), AutoScaleMode = AutoScaleMode.Dpi, AutoScaleDimensions = new SizeF(96F, 96F), StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false })
+                using (var dialog = new DesktopForm { Text = "确认手动清理", ClientSize = new Size(640, 440), BackColor = AppTheme.Surface, AutoScaleMode = AutoScaleMode.Dpi, AutoScaleDimensions = new SizeF(96F, 96F), StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false })
                 {
-                    var description = new Label { Dock = DockStyle.Top, Height = 90, Padding = new Padding(12), Text =
+                    var dialogLayout = UiStyle.Grid(1, 3);
+                    dialogLayout.Padding = new Padding(UiStyle.Space24);
+                    dialogLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                    dialogLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.Space48 + UiStyle.Space8));
+                    dialogLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                    dialogLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.Space48));
+                    var description = new Label { Dock = DockStyle.Fill, Margin = Padding.Empty, Font = UiStyle.Body, ForeColor = AppTheme.Ink, Text =
                         "将永久删除以下 " + preview.Files + " 个 SteamDirect 临时文件（" + preview.SizeText + "）。" +
                         "仅包含超过 7 天且未改变的 .tmp / .temp / .cache 文件。请核对清单；删除后不能撤销。" };
-                    var list = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Text = listing.ToString() };
-                    var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 52, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
-                    var cancel = new RoundedButton { Text = "取消", Width = 100, Height = UiStyle.ButtonHeight, DialogResult = DialogResult.Cancel };
-                    var confirm = new RoundedButton { Text = "确认删除", Width = 108, Height = UiStyle.ButtonHeight, DialogResult = DialogResult.OK };
+                    var listCard = UiStyle.Card(true);
+                    listCard.BackColor = AppTheme.InputSurface;
+                    listCard.Margin = new Padding(0, UiStyle.Space8, 0, UiStyle.Space12);
+                    var list = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None, BackColor = AppTheme.InputSurface, ForeColor = AppTheme.Ink, Font = UiStyle.MonoCaption, ScrollBars = ScrollBars.Both, WordWrap = false, Text = listing.ToString() };
+                    listCard.Controls.Add(list);
+                    var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = Padding.Empty };
+                    var cancel = new RoundedButton { Text = "取消", Width = 112, Height = UiStyle.ButtonHeight, Margin = new Padding(0, UiStyle.Space4, 0, UiStyle.Space4), DialogResult = DialogResult.Cancel };
+                    var confirm = new RoundedButton { Text = "确认删除", Width = 120, Height = UiStyle.ButtonHeight, Margin = new Padding(0, UiStyle.Space4, UiStyle.Space8, UiStyle.Space4), DialogResult = DialogResult.OK };
                     AppTheme.ActionButton(cancel, false); AppTheme.ActionButton(confirm, true);
                     buttons.Controls.Add(cancel); buttons.Controls.Add(confirm);
-                    dialog.Controls.Add(list); dialog.Controls.Add(description); dialog.Controls.Add(buttons); dialog.CancelButton = cancel;
+                    dialogLayout.Controls.Add(description, 0, 0);
+                    dialogLayout.Controls.Add(listCard, 0, 1);
+                    dialogLayout.Controls.Add(buttons, 0, 2);
+                    dialog.Controls.Add(dialogLayout); dialog.CancelButton = cancel;
                     AppTheme.Apply(dialog);
                     if (dialog.ShowDialog(this) != DialogResult.OK || IsDisposed || !allowed) return;
                 }
                 if (GameRunning()) { note.Text = "游戏已启动，未执行清理。"; return; }
-                clean.Text = "正在清理已确认文件…";
+                clean.Text = "正在清理…";
                 var result = await Task.Run(() => cleaner.CleanConfirmed(preview, token));
                 if (!IsDisposed)
                 {
                     note.Text = result.Describe();
                     details.SetToolTip(note, result.Details());
                     log(result.Describe() + result.Details());
-                    files.Text = "已清理：" + result.Files + " 个 · " + result.SizeText;
-                    details.SetToolTip(files, result.Details());
+                    filesText = "已清理 " + result.Files + " 个 (" + result.SizeText + ")";
+                    RefreshMetadata();
+                    details.SetToolTip(metadata, result.Details());
                     UpdateMemory();
                 }
             }

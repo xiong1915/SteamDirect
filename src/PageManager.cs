@@ -23,7 +23,8 @@ namespace SteamDirect
         {
             var area = DisplayRectangle;
             int free = Math.Max(0, area.Width - offset);
-            int width = Math.Min(free, UiStyle.Scale(this, 1160));
+            // Constrain readable content width to 860px + 36px*2 page horizontal padding.
+            int width = Math.Min(free, UiStyle.Scale(this, 932));
             return new Rectangle(area.X + offset + (free - width) / 2, area.Y, width, area.Height);
         }
 

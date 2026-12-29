@@ -13,18 +13,71 @@ namespace SteamDirect
     internal static class ProxyAppShutdown
     {
         internal const string YouTubeAppId = "Chrome._crx_agimnkijcamfeangaknmldooml";
+        internal const string MuseAppId = "Chrome._crx_hichoggbhebcgfpkjmohpcflhh";
         private const string OpenAiPublisher = "_2p2nqsd0c76g0";
+        private const string CodexRuntimePublisher = "_3k8sg7r9htsxt";
+        private const string MusePublisher = "_8xx8rvfyw5nnt";
         private const uint CloseMessage = 0x0010;
         private const uint InspectAccess = 0x101000; // SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
         private const uint TerminateAccess = 0x0001;
         private const int InvalidParameter = 87;
 
-        private sealed class AppWindow
+        private static readonly string[] DisplayOrder = { "Antigravity", "Codex", "ChatGPT", "Muse", "YouTube" };
+
+        private static readonly HashSet<string> DedicatedProcessNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Antigravity",
+            "ChatGPT",
+            "codex",
+            "codex-code-mode-host",
+            "codex-computer-use-swift",
+            "codex-windows-sandbox-service",
+            "Muse.Root",
+            "Muse.ChromeHost",
+            "Muse.FileWorker"
+        };
+
+        private static readonly HashSet<string> PrimaryExecutableNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Antigravity.exe",
+            "ChatGPT.exe",
+            "Muse.Root.exe",
+            "codex.exe"
+        };
+
+        internal sealed class AppWindow
         {
             internal IntPtr Handle;
             internal uint ProcessId;
+            internal string Name, Path, AppId;
+            internal long Started;
+        }
+
+        internal sealed class AppProcess
+        {
+            internal int Id;
             internal string Name, Path;
             internal long Started;
+        }
+
+        internal sealed class AppSummary
+        {
+            internal string Name;
+            internal int ProcessCount;
+            internal int WindowCount;
+        }
+
+        internal sealed class DetectionResult
+        {
+            internal readonly List<AppProcess> Processes = new List<AppProcess>();
+            internal readonly List<AppWindow> Windows = new List<AppWindow>();
+            internal readonly List<AppSummary> Apps = new List<AppSummary>();
+            internal readonly HashSet<string> ApprovedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            internal bool HasRunningApps
+            {
+                get { return Apps.Count > 0; }
+            }
         }
 
         private delegate bool WindowCallback(IntPtr window, IntPtr state);
@@ -48,35 +101,84 @@ namespace SteamDirect
             [PreserveSig] int GetValue(ref PropertyKey key, out PropertyValue value);
         }
 
+        internal static string DisplayName(string appName)
+        {
+            if (string.Equals(appName, "Antigravity", StringComparison.OrdinalIgnoreCase)) return "反重力（Antigravity）";
+            if (string.Equals(appName, "Codex", StringComparison.OrdinalIgnoreCase)) return "Codex";
+            if (string.Equals(appName, "ChatGPT", StringComparison.OrdinalIgnoreCase)) return "ChatGPT";
+            if (string.Equals(appName, "Muse", StringComparison.OrdinalIgnoreCase)) return "Muse";
+            if (string.Equals(appName, "YouTube", StringComparison.OrdinalIgnoreCase)) return "YouTube（Chrome 应用）";
+            return appName;
+        }
+
+        internal static bool IsDedicatedProcessName(string processName)
+        {
+            return !string.IsNullOrWhiteSpace(processName) && DedicatedProcessNames.Contains(processName);
+        }
+
+        internal static bool IsPrimaryExecutable(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            return PrimaryExecutableNames.Contains(Path.GetFileName(path));
+        }
+
         internal static string Identify(string path, string appId, string localApps, string programFiles)
+        {
+            return Identify(path, appId, localApps, programFiles, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86));
+        }
+
+        internal static string Identify(string path, string appId, string localApps, string programFiles, string programFilesX86)
         {
             if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(localApps) || string.IsNullOrEmpty(programFiles) || !Path.IsPathRooted(path)) return null;
             try { if (!string.Equals(path, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)) return null; }
             catch (ArgumentException) { return null; }
             catch (NotSupportedException) { return null; }
             catch (PathTooLongException) { return null; }
-            string executable = Path.GetFileName(path);
-            if (string.Equals(executable, "Antigravity.exe", StringComparison.OrdinalIgnoreCase) &&
-                (string.Equals(path, Path.Combine(localApps, "Programs", "antigravity", executable), StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(path, Path.Combine(programFiles, "Antigravity", executable), StringComparison.OrdinalIgnoreCase))) return "Antigravity";
 
-            if (string.Equals(executable, "ChatGPT.exe", StringComparison.OrdinalIgnoreCase))
+            string executable = Path.GetFileName(path);
+            bool isExe = path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+
+            if (isExe &&
+                (FilePathSafety.IsInside(Path.Combine(localApps, "Programs", "antigravity"), path) ||
+                 FilePathSafety.IsInside(Path.Combine(programFiles, "Antigravity"), path)))
+                return "Antigravity";
+
+            if (isExe && FilePathSafety.IsInside(Path.Combine(localApps, "OpenAI", "Codex"), path))
+                return "Codex";
+
+            if (isExe)
             {
                 string windowsApps = Path.Combine(programFiles, "WindowsApps") + Path.DirectorySeparatorChar;
                 if (path.StartsWith(windowsApps, StringComparison.OrdinalIgnoreCase))
                 {
                     string package = path.Substring(windowsApps.Length).Split(Path.DirectorySeparatorChar)[0];
-                    if ((package.StartsWith("OpenAI.Codex_", StringComparison.OrdinalIgnoreCase) || package.StartsWith("OpenAI.ChatGPT-Desktop_", StringComparison.OrdinalIgnoreCase)) &&
+                    if (package.StartsWith("OpenAI.Codex_", StringComparison.OrdinalIgnoreCase) &&
+                        package.EndsWith(OpenAiPublisher, StringComparison.OrdinalIgnoreCase)) return "Codex";
+                    if (package.StartsWith("OpenAI.CodexPrimaryRuntime.", StringComparison.OrdinalIgnoreCase) &&
+                        package.EndsWith(CodexRuntimePublisher, StringComparison.OrdinalIgnoreCase)) return "Codex";
+                    if (package.StartsWith("OpenAI.ChatGPT-Desktop_", StringComparison.OrdinalIgnoreCase) &&
                         package.EndsWith(OpenAiPublisher, StringComparison.OrdinalIgnoreCase)) return "ChatGPT";
+                    if (package.StartsWith("Facebook.Muse_", StringComparison.OrdinalIgnoreCase) &&
+                        package.EndsWith(MusePublisher, StringComparison.OrdinalIgnoreCase)) return "Muse";
                 }
             }
 
-            if (string.Equals(executable, "chrome.exe", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(appId, YouTubeAppId, StringComparison.OrdinalIgnoreCase) &&
-                (string.Equals(path, Path.Combine(programFiles, "Google", "Chrome", "Application", "chrome.exe"), StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(path, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Google", "Chrome", "Application", "chrome.exe"), StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(path, Path.Combine(localApps, "Google", "Chrome", "Application", "chrome.exe"), StringComparison.OrdinalIgnoreCase))) return "YouTube";
+            if (string.Equals(executable, "chrome.exe", StringComparison.OrdinalIgnoreCase) && IsTrustedChromePath(path, localApps, programFiles, programFilesX86))
+            {
+                if (string.Equals(appId, YouTubeAppId, StringComparison.OrdinalIgnoreCase)) return "YouTube";
+                if (string.Equals(appId, MuseAppId, StringComparison.OrdinalIgnoreCase)) return "Muse";
+            }
+
             return null;
+        }
+
+        private static bool IsTrustedChromePath(string path, string localApps, string programFiles, string programFilesX86)
+        {
+            if (string.Equals(path, Path.Combine(programFiles, "Google", "Chrome", "Application", "chrome.exe"), StringComparison.OrdinalIgnoreCase)) return true;
+            if (!string.IsNullOrEmpty(programFilesX86) &&
+                string.Equals(path, Path.Combine(programFilesX86, "Google", "Chrome", "Application", "chrome.exe"), StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(path, Path.Combine(localApps, "Google", "Chrome", "Application", "chrome.exe"), StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
         }
 
         private static string ReadAppId(IntPtr window)
@@ -100,47 +202,67 @@ namespace SteamDirect
             var windows = new List<AppWindow>();
             string localApps = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
 
             if (!EnumWindows((window, state) =>
             {
-
                 uint pid;
-                if (GetWindowThreadProcessId(window, out pid) == 0) return true;
-                string path = null;
-                long started = 0;
+                if (GetWindowThreadProcessId(window, out pid) == 0 || pid == 0) return true;
+                string name = null;
                 try
                 {
                     using (var process = Process.GetProcessById((int)pid))
                     {
-                        string name = process.ProcessName;
-                        if (string.Equals(name, "chrome", StringComparison.OrdinalIgnoreCase))
-                        {
-                            path = process.MainModule.FileName;
-                            started = process.StartTime.ToUniversalTime().Ticks;
-                        }
+                        name = process.ProcessName;
                     }
                 }
-                catch (ArgumentException) { }
-                catch (InvalidOperationException) { }
-                catch (Win32Exception) { }
+                catch (ArgumentException) { return true; }
+                catch (InvalidOperationException) { return true; }
+                catch (Win32Exception) { return true; }
+
+                if (!string.Equals(name, "chrome", StringComparison.OrdinalIgnoreCase)) return true;
+
+                AppProcess info = null;
+                try { info = Inspect((int)pid, null); }
+                catch (ArgumentException) { return true; }
+                catch (Win32Exception) { return true; }
+                if (info == null || string.IsNullOrEmpty(info.Path)) return true;
+
                 string appId = null;
-                if (string.Equals(Path.GetFileName(path), "chrome.exe", StringComparison.OrdinalIgnoreCase))
+                try { appId = ReadAppId(window); }
+                catch (COMException) { }
+                string app = Identify(info.Path, appId, localApps, programFiles, programFilesX86);
+                if (app != null && FilePathSafety.NoReparseAncestors(info.Path))
                 {
-                    try { appId = ReadAppId(window); }
-                    catch (COMException) { }
+                    windows.Add(new AppWindow { Handle = window, ProcessId = pid, Name = app, Path = info.Path, AppId = appId, Started = info.Started });
                 }
-                string app = Identify(path, appId, localApps, programFiles);
-                if (app != null && FilePathSafety.NoReparseAncestors(path)) windows.Add(new AppWindow { Handle = window, ProcessId = pid, Name = app, Path = path, Started = started });
                 return true;
             }, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error(), "无法枚举需要关闭的应用窗口。");
             return windows;
         }
 
-        internal sealed class AppProcess
+        private static List<AppWindow> FindAppWindows(List<AppProcess> processes, HashSet<string> allowedApps)
         {
-            internal int Id;
-            internal string Name, Path;
-            internal long Started;
+            var byPid = new Dictionary<uint, AppProcess>();
+            foreach (var process in processes)
+            {
+                if (allowedApps == null || allowedApps.Contains(process.Name))
+                    byPid[(uint)process.Id] = process;
+            }
+            var windows = new List<AppWindow>();
+            if (byPid.Count == 0) return windows;
+            if (!EnumWindows((window, state) =>
+            {
+                uint pid;
+                if (GetWindowThreadProcessId(window, out pid) == 0) return true;
+                AppProcess target;
+                if (byPid.TryGetValue(pid, out target))
+                {
+                    windows.Add(new AppWindow { Handle = window, ProcessId = pid, Name = target.Name, Path = target.Path, Started = target.Started });
+                }
+                return true;
+            }, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error(), "无法枚举需要关闭的桌面应用窗口。");
+            return windows;
         }
 
         private static List<AppProcess> FindProcesses()
@@ -148,26 +270,169 @@ namespace SteamDirect
             var result = new List<AppProcess>();
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string programs = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            foreach (string executable in new[] { "ChatGPT", "Antigravity" })
-                foreach (var process in Process.GetProcessesByName(executable))
-                    using (process)
+            string programsX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            int currentPid = Process.GetCurrentProcess().Id;
+
+            Process[] processes = Process.GetProcesses();
+            try
+            {
+                foreach (var process in processes)
+                {
+                    int pid;
+                    string name;
+                    try
                     {
-                        try
-                        {
-                            var info = Inspect(process.Id, null);
-                            if (info == null) continue;
-                            string app = Identify(info.Path, null, local, programs);
-                            if (app != null && FilePathSafety.NoReparseAncestors(info.Path))
-                            {
-                                info.Name = app;
-                                result.Add(info);
-                            }
-                            else throw new InvalidOperationException("发现身份未能确认的 " + executable + " 进程，已停止直连流程。");
-                        }
-                        catch (ArgumentException) { }
-                        catch (Win32Exception ex) { throw new InvalidOperationException("无法检查 " + executable + " 后台进程，已停止直连流程。", ex); }
+                        pid = process.Id;
+                        if (pid == 0 || pid == 4 || pid == currentPid) continue;
+                        name = process.ProcessName;
                     }
+                    catch (InvalidOperationException) { continue; }
+                    catch (Win32Exception) { continue; }
+
+                    bool dedicated = IsDedicatedProcessName(name);
+                    AppProcess info;
+                    try
+                    {
+                        info = Inspect(pid, null);
+                    }
+                    catch (ArgumentException) { continue; }
+                    catch (Win32Exception ex)
+                    {
+                        if (dedicated) throw new InvalidOperationException("无法检查 " + name + " 后台进程，已停止直连流程。", ex);
+                        continue;
+                    }
+
+                    if (info == null) continue;
+                    string app = Identify(info.Path, null, local, programs, programsX86);
+                    if (app != null)
+                    {
+                        if (!FilePathSafety.NoReparseAncestors(info.Path))
+                            throw new InvalidOperationException("发现含重解析路径的 " + name + " 进程，已停止直连流程。");
+                        info.Name = app;
+                        result.Add(info);
+                    }
+                    else if (dedicated)
+                    {
+                        throw new InvalidOperationException("发现身份未能确认的 " + name + " 进程，已停止直连流程。");
+                    }
+                }
+            }
+            finally
+            {
+                foreach (var process in processes) process.Dispose();
+            }
+
+            result.Sort((left, right) =>
+            {
+                bool leftPrimary = IsPrimaryExecutable(left.Path);
+                bool rightPrimary = IsPrimaryExecutable(right.Path);
+                if (leftPrimary != rightPrimary) return leftPrimary ? -1 : 1;
+                return left.Id.CompareTo(right.Id);
+            });
             return result;
+        }
+
+        internal static DetectionResult DetectRunning()
+        {
+            var result = new DetectionResult();
+            result.Processes.AddRange(FindProcesses());
+            result.Windows.AddRange(FindWindows());
+
+            var processCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var windowCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var allNames = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var process in result.Processes)
+            {
+                int count;
+                processCounts.TryGetValue(process.Name, out count);
+                processCounts[process.Name] = count + 1;
+                if (seen.Add(process.Name)) allNames.Add(process.Name);
+            }
+            foreach (var window in result.Windows)
+            {
+                int count;
+                windowCounts.TryGetValue(window.Name, out count);
+                windowCounts[window.Name] = count + 1;
+                if (seen.Add(window.Name)) allNames.Add(window.Name);
+            }
+
+            foreach (string ordered in DisplayOrder)
+            {
+                if (!seen.Contains(ordered)) continue;
+                int pCount, wCount;
+                processCounts.TryGetValue(ordered, out pCount);
+                windowCounts.TryGetValue(ordered, out wCount);
+                result.Apps.Add(new AppSummary { Name = ordered, ProcessCount = pCount, WindowCount = wCount });
+                result.ApprovedNames.Add(ordered);
+            }
+            foreach (string extra in allNames)
+            {
+                if (result.ApprovedNames.Contains(extra)) continue;
+                int pCount, wCount;
+                processCounts.TryGetValue(extra, out pCount);
+                windowCounts.TryGetValue(extra, out wCount);
+                result.Apps.Add(new AppSummary { Name = extra, ProcessCount = pCount, WindowCount = wCount });
+                result.ApprovedNames.Add(extra);
+            }
+            return result;
+        }
+
+        internal static string FormatAppList(DetectionResult detection)
+        {
+            var names = new List<string>();
+            foreach (var app in detection.Apps) names.Add(DisplayName(app.Name));
+            return string.Join("、", names);
+        }
+
+        internal static string BuildConfirmationMessage(DetectionResult detection)
+        {
+            var builder = new StringBuilder();
+            builder.Append("检测到以下需要代理的软件正在运行：\r\n\r\n");
+            foreach (var app in detection.Apps)
+            {
+                var details = new List<string>();
+                if (app.ProcessCount > 0) details.Add(app.ProcessCount + " 个进程");
+                if (app.WindowCount > 0) details.Add(app.WindowCount + " 个窗口");
+                builder.Append("• ");
+                builder.Append(DisplayName(app.Name));
+                if (details.Count > 0)
+                {
+                    builder.Append("（");
+                    builder.Append(string.Join("，", details));
+                    builder.Append("）");
+                }
+                builder.Append("\r\n");
+            }
+            builder.Append("\r\n同意后将关闭上述软件及其所有后台进程，未保存的内容可能丢失。");
+            builder.Append("\r\n如果选择“取消”，将保留这些软件且不会执行直连。");
+            return builder.ToString();
+        }
+
+        internal static bool ConfirmAndClose(
+            Func<DetectionResult> detect,
+            Func<DetectionResult, bool> confirm,
+            Action<HashSet<string>> closeApproved,
+            Action checkStopped,
+            Action<string> log)
+        {
+            var detection = detect();
+            if (!detection.HasRunningApps)
+            {
+                checkStopped();
+                return true;
+            }
+            if (!confirm(detection))
+            {
+                log("用户未同意关闭以下需代理软件，已取消直连：" + FormatAppList(detection));
+                return false;
+            }
+            var approved = new HashSet<string>(detection.ApprovedNames, StringComparer.OrdinalIgnoreCase);
+            log("用户已同意关闭以下需代理软件及其后台进程：" + FormatAppList(detection));
+            closeApproved(approved);
+            checkStopped();
+            return true;
         }
 
         internal static bool SameIdentity(int id, long started, string path, int actualId, long actualStarted, string actualPath)
@@ -220,6 +485,11 @@ namespace SteamDirect
             }
         }
 
+        internal static AppProcess TryInspectProcess(int id)
+        {
+            return Inspect(id, null);
+        }
+
         internal static void KillVerified(AppProcess target, Func<string, bool> trusted)
         {
             Inspect(target.Id, (handle, actual) =>
@@ -245,7 +515,7 @@ namespace SteamDirect
                 if (elapsed() >= 8000)
                 {
                     var names = new HashSet<string>();
-                    foreach (var process in remaining) names.Add(process.Name);
+                    foreach (var process in remaining) names.Add(DisplayName(process.Name));
                     throw new InvalidOperationException("仍在运行：" + string.Join("、", names) + "。已停止流程，不会启动 Steam。");
                 }
                 foreach (var process in remaining.ToArray()) force(process);
@@ -253,56 +523,142 @@ namespace SteamDirect
             }
         }
 
-        internal static void CheckStopped()
+        private static void EnsureAllApproved(DetectionResult detection, HashSet<string> approvedApps)
         {
-            if (FindProcesses().Count != 0 || FindWindows().Count != 0)
-                throw new InvalidOperationException("指定应用又在运行，已阻止启动 Steam。请重新执行直连流程。");
+            var unexpected = new List<string>();
+            foreach (var app in detection.Apps)
+            {
+                if (approvedApps == null || !approvedApps.Contains(app.Name))
+                    unexpected.Add(DisplayName(app.Name));
+            }
+            if (unexpected.Count > 0)
+                throw new InvalidOperationException("检测到未在确认列表中的需代理软件：" + string.Join("、", unexpected) + "。已停止直连流程，请重新点击直连确认。");
         }
 
-        internal static void Run(Action<string> log)
+        private static List<AppProcess> FindApprovedProcesses(HashSet<string> approvedApps)
         {
-            log("正在结束已核实的 ChatGPT / Antigravity 后台；未保存内容可能丢失。");
-            var processWatch = Stopwatch.StartNew();
-            FinishProcesses(FindProcesses, Thread.Sleep, () => processWatch.ElapsedMilliseconds, log, target =>
-            { KillVerified(target, path => Identify(path, null, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)) == target.Name); log("已处理 " + target.Name + " 后台（PID " + target.Id + "）。"); });
-            var targets = FindWindows();
+            var processes = FindProcesses();
+            var unexpected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var process in processes)
+            {
+                if (approvedApps == null || !approvedApps.Contains(process.Name))
+                    unexpected.Add(DisplayName(process.Name));
+            }
+            if (unexpected.Count > 0)
+                throw new InvalidOperationException("检测到未在确认列表中的需代理软件：" + string.Join("、", unexpected) + "。已停止直连流程，请重新点击直连确认。");
+            return processes;
+        }
 
+        internal static void CheckStopped()
+        {
+            var detection = DetectRunning();
+            if (detection.HasRunningApps)
+                throw new InvalidOperationException("以下需代理软件仍在运行：" + FormatAppList(detection) + "，已阻止启动 Steam。请重新执行直连流程。");
+        }
+
+        internal static void CloseApproved(HashSet<string> approvedApps, Action<string> log)
+        {
+            var detection = DetectRunning();
+            EnsureAllApproved(detection, approvedApps);
+            if (!detection.HasRunningApps)
+            {
+                log("未检测到需要关闭的需代理软件。");
+                return;
+            }
+
+            string localApps = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+
+            // Stage 1: Request graceful close for approved desktop apps, then clean remaining processes.
+            var desktopWindows = FindAppWindows(detection.Processes, approvedApps);
+            foreach (var window in desktopWindows)
+            {
+                uint pid;
+                if (GetWindowThreadProcessId(window.Handle, out pid) == 0 || pid != window.ProcessId) continue;
+                try
+                {
+                    var current = Inspect((int)pid, null);
+                    if (current == null || !SameIdentity((int)window.ProcessId, window.Started, window.Path, current.Id, current.Started, current.Path)) continue;
+                    if (!FilePathSafety.NoReparseAncestors(current.Path)) continue;
+                    if (PostMessage(window.Handle, CloseMessage, IntPtr.Zero, IntPtr.Zero))
+                        log("已请求正常关闭 " + DisplayName(window.Name) + " 窗口。");
+                }
+                catch (ArgumentException) { }
+                catch (Win32Exception) { }
+            }
+            if (desktopWindows.Count > 0)
+            {
+                var gracefulWatch = Stopwatch.StartNew();
+                while (gracefulWatch.ElapsedMilliseconds < 1500)
+                {
+                    if (FindApprovedProcesses(approvedApps).Count == 0) break;
+                    Thread.Sleep(150);
+                }
+            }
+
+            var processWatch = Stopwatch.StartNew();
+            FinishProcesses(() => FindApprovedProcesses(approvedApps), Thread.Sleep, () => processWatch.ElapsedMilliseconds, log, target =>
+            {
+                KillVerified(target, path => string.Equals(Identify(path, null, localApps, programFiles, programFilesX86), target.Name, StringComparison.OrdinalIgnoreCase));
+                log("已结束 " + DisplayName(target.Name) + " 进程（PID " + target.Id + "）。");
+            });
+
+            // Stage 2: Request graceful close for approved Chrome PWA windows (never terminate chrome.exe).
+            var targets = FindWindows();
             foreach (var target in targets)
             {
-                try { if (!string.Equals(ReadAppId(target.Handle), YouTubeAppId, StringComparison.Ordinal)) continue; }
+                if (!approvedApps.Contains(target.Name))
+                    throw new InvalidOperationException("检测到未在确认列表中的需代理软件：" + DisplayName(target.Name) + "。已停止直连流程，请重新点击直连确认。");
+                string expectedAppId = string.Equals(target.Name, "YouTube", StringComparison.OrdinalIgnoreCase) ? YouTubeAppId :
+                    string.Equals(target.Name, "Muse", StringComparison.OrdinalIgnoreCase) ? MuseAppId : null;
+                if (expectedAppId == null) continue;
+                try { if (!string.Equals(ReadAppId(target.Handle), expectedAppId, StringComparison.OrdinalIgnoreCase)) continue; }
                 catch (COMException) { continue; }
                 uint pid;
                 if (GetWindowThreadProcessId(target.Handle, out pid) == 0 || pid != target.ProcessId) continue;
                 try
                 {
-                    using (var process = Process.GetProcessById((int)pid))
-                    {
-                        if (!FilePathSafety.NoReparseAncestors(target.Path) || !SameIdentity((int)target.ProcessId, target.Started, target.Path, process.Id,
-                            process.StartTime.ToUniversalTime().Ticks, process.MainModule.FileName))
-                            throw new InvalidOperationException("应用进程身份已变化，已停止关闭请求。");
-                        if (GetWindowThreadProcessId(target.Handle, out pid) == 0 || pid != target.ProcessId)
-                            throw new InvalidOperationException("应用窗口归属已变化，已停止关闭请求。");
-                        if (PostMessage(target.Handle, CloseMessage, IntPtr.Zero, IntPtr.Zero)) log("已请求正常关闭 " + target.Name + " 窗口。");
-                        else log("关闭请求未送达 " + target.Name + "，将复查窗口状态。");
-                    }
+                    var current = Inspect((int)pid, null);
+                    if (current == null) continue;
+                    if (!FilePathSafety.NoReparseAncestors(target.Path) || !SameIdentity((int)target.ProcessId, target.Started, target.Path, current.Id, current.Started, current.Path))
+                        throw new InvalidOperationException("应用进程身份已变化，已停止关闭请求。");
+                    if (GetWindowThreadProcessId(target.Handle, out pid) == 0 || pid != target.ProcessId)
+                        throw new InvalidOperationException("应用窗口归属已变化，已停止关闭请求。");
+                    if (PostMessage(target.Handle, CloseMessage, IntPtr.Zero, IntPtr.Zero)) log("已请求正常关闭 " + DisplayName(target.Name) + " 窗口。");
+                    else log("关闭请求未送达 " + DisplayName(target.Name) + "，将复查窗口状态。");
                 }
                 catch (ArgumentException) { }
                 catch (Win32Exception ex) { throw new InvalidOperationException("无法确认应用身份；请手动保存并退出后重试。", ex); }
             }
-            var watch = Stopwatch.StartNew();
-            while (true)
+
+            if (targets.Count > 0)
             {
-                var remaining = FindWindows();
-                if (remaining.Count == 0) { log("指定应用窗口已关闭。"); return; }
-                if (watch.ElapsedMilliseconds >= 5000)
+                var watch = Stopwatch.StartNew();
+                while (true)
                 {
-                    var names = new HashSet<string>();
-                    foreach (var window in remaining) names.Add(window.Name);
-                    throw new InvalidOperationException("仍有应用窗口未关闭：" + string.Join("、", names) + "。请处理应用的保存或退出提示后重试。");
+                    var remaining = FindWindows();
+                    if (remaining.Count == 0) { log("指定应用窗口已关闭。"); break; }
+                    if (watch.ElapsedMilliseconds >= 5000)
+                    {
+                        var names = new HashSet<string>();
+                        foreach (var window in remaining) names.Add(DisplayName(window.Name));
+                        throw new InvalidOperationException("仍有应用窗口未关闭：" + string.Join("、", names) + "。请处理应用的保存或退出提示后重试。");
+                    }
+                    Thread.Sleep(250);
                 }
-                Thread.Sleep(250);
             }
+
+            // Stage 3: Delay briefly and re-verify no background process respawned.
+            Thread.Sleep(300);
+            CheckStopped();
+            log("已复查确认所选需代理软件及后台进程无残留。");
+        }
+
+        internal static void Run(Action<string> log)
+        {
+            var detection = DetectRunning();
+            CloseApproved(new HashSet<string>(detection.ApprovedNames, StringComparer.OrdinalIgnoreCase), log);
         }
     }
 }
-

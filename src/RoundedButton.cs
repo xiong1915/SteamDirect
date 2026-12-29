@@ -10,7 +10,9 @@ namespace SteamDirect
         private bool hovering, pointerDown, spaceDown;
         private readonly Motion.Value interaction;
         private readonly Motion.Value selection;
-        private bool selected;
+        private readonly Motion.Value chevron;
+        private bool selected, chevronExpanded;
+
         internal bool SelectedNavigation
         {
             get { return selected; }
@@ -22,6 +24,20 @@ namespace SteamDirect
                 else Invalidate();
             }
         }
+
+        internal bool ShowChevron;
+        internal bool ChevronExpanded
+        {
+            get { return chevronExpanded; }
+            set
+            {
+                if (chevronExpanded == value) return;
+                chevronExpanded = value;
+                if (chevron != null) chevron.SpringTo(chevronExpanded ? 1F : 0F, UiStyle.StatusMotion);
+                else Invalidate();
+            }
+        }
+
         internal UiIcon Icon = UiIcon.None;
         internal float CornerRadius = UiStyle.ControlRadius;
         internal int CaptionInset = UiStyle.Space12;
@@ -36,9 +52,9 @@ namespace SteamDirect
         {
             get
             {
-                int right = UiStyle.Scale(this, CaptionInset);
-                int left = UiStyle.Scale(this, Icon == UiIcon.None ? CaptionInset : (IsNavigation ? UiStyle.CollapsedSidebarWidth - UiStyle.Space12 : UiStyle.Space40));
-                return new Rectangle(left, 2, Math.Max(0, Width - left - right), Math.Max(0, Height - 4));
+                int rightPad = ShowChevron ? UiStyle.Scale(this, UiStyle.Space32) : UiStyle.Scale(this, CaptionInset);
+                int left = UiStyle.Scale(this, Icon == UiIcon.None ? CaptionInset : (IsNavigation ? 40 : 38));
+                return new Rectangle(left, 2, Math.Max(0, Width - left - rightPad), Math.Max(0, Height - 4));
             }
         }
 
@@ -50,6 +66,7 @@ namespace SteamDirect
             Cursor = Cursors.Hand;
             interaction = new Motion.Value(this, 0F);
             selection = new Motion.Value(this, 0F);
+            chevron = new Motion.Value(this, 0F);
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         }
@@ -63,7 +80,16 @@ namespace SteamDirect
                 interaction.SpringTo(Enabled && hovering ? .55F : 0F, UiStyle.ButtonMotion + 40);
         }
 
-        protected override void Dispose(bool disposing) { if (disposing) { interaction.Dispose(); selection.Dispose(); } base.Dispose(disposing); }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                interaction.Dispose();
+                selection.Dispose();
+                chevron.Dispose();
+            }
+            base.Dispose(disposing);
+        }
         protected override void OnEnabledChanged(EventArgs e)
         {
             base.OnEnabledChanged(e);
@@ -114,8 +140,8 @@ namespace SteamDirect
             if (Width < 2 || Height < 2) return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             float scale = UiStyle.Dpi(this) / 96F;
-            float radius = Math.Min(CornerRadius * scale, (Math.Min(Width, Height) - 1) / 2f);
-            var box = new RectangleF(.5f, .5f, Width - 1, Height - 1);
+            float radius = Math.Min(CornerRadius * scale, (Math.Min(Width, Height) - 1) / 2F);
+            var box = new RectangleF(.5F, .5F, Width - 1, Height - 1);
             if (IsNavigation && Parent != null && Parent.Parent != null)
             {
                 var rail = Parent.Parent;
@@ -124,50 +150,77 @@ namespace SteamDirect
             Color hover = FlatAppearance.MouseOverBackColor.A == 0 ? BackColor : FlatAppearance.MouseOverBackColor;
             Color down = FlatAppearance.MouseDownBackColor.A == 0 ? hover : FlatAppearance.MouseDownBackColor;
             float amount = interaction.Current;
-            Color fill = !Enabled ? AppTheme.Background(AppTheme.Page) :
-                amount <= .55F ? Motion.Blend(BackColor, hover, amount / .55F) : Motion.Blend(hover, down, (amount - .55F) / .45F);
             bool navigation = IsNavigation;
+            bool isPrimary = BackColor.ToArgb() == AppTheme.Background(AppTheme.Accent).ToArgb();
+
+            Color fill = !Enabled ? AppTheme.DisabledSurface :
+                amount <= .55F ? Motion.Blend(BackColor, hover, amount / .55F) : Motion.Blend(hover, down, (amount - .55F) / .45F);
             if (navigation && Enabled)
-                fill = Motion.Blend(Motion.Blend(background, AppTheme.Background(AppTheme.Pill), selection.Current),
-                    AppTheme.Hover, .6F * amount);
+            {
+                Color selectedBg = AppTheme.SidebarSelectionFill;
+                Color baseFill = Motion.Blend(background, selectedBg, selection.Current);
+                Color targetHover = Motion.Blend(baseFill, AppTheme.IsDark ? Color.White : Color.Black, .06F);
+                fill = Motion.Blend(baseFill, targetHover, Math.Min(1F, amount / .55F));
+            }
             if (TextOnly && Enabled && amount > 0)
-                fill = Motion.Blend(background, AppTheme.Hover, Math.Min(1F, amount / .55F));
-            if (!TextOnly || Enabled && amount > 0)
+                fill = Motion.Blend(background, AppTheme.SurfaceHover, Math.Min(1F, amount / .55F));
+
+            if (!TextOnly || (Enabled && amount > 0))
             {
                 using (var path = UiStyle.RoundRect(box, radius))
                 {
                     using (var brush = new SolidBrush(fill)) e.Graphics.FillPath(brush, path);
+                    if (!navigation && !TextOnly && !isPrimary && !IconOnly)
+                    {
+                        using (var border = new Pen(Enabled ? AppTheme.Edge : AppTheme.Divider, Math.Max(1F, scale * .85F)))
+                            e.Graphics.DrawPath(border, path);
+                    }
+                    else if (isPrimary && Enabled)
+                    {
+                        using (var top = new Pen(Color.FromArgb(40, 255, 255, 255), 1F))
+                            e.Graphics.DrawLine(top, box.Left + radius, box.Top + 1F, box.Right - radius, box.Top + 1F);
+                    }
                 }
             }
-            if (navigation && selection.Current > 0F)
-            {
-                float marker = Height * .48F * selection.Current;
-                using (var pen = new Pen(AppTheme.Text(AppTheme.Accent), 3 * scale))
-                {
-                    pen.StartCap = pen.EndCap = LineCap.Round;
-                    e.Graphics.DrawLine(pen, 5 * scale, (Height - marker) / 2, 5 * scale, (Height + marker) / 2);
-                }
-            }
+
+            // macOS Sequoia navigation: no left vertical indicator bar — pure full-row capsule fill.
             var bounds = CaptionBounds;
             Color textColor = !Enabled ? AppTheme.Text(AppTheme.Disabled) :
                 navigation
                     ? Motion.Blend(AppTheme.Text(AppTheme.Muted), AppTheme.Text(AppTheme.Ink), selection.Current)
                     : ForeColor;
-            var alignment = TextOnly ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter;
+            Color iconColor = !Enabled ? AppTheme.Text(AppTheme.Disabled) :
+                navigation
+                    ? Motion.Blend(AppTheme.Text(AppTheme.Muted), AppTheme.Text(AppTheme.Accent), selection.Current)
+                    : (ShowChevron ? AppTheme.Text(AppTheme.Muted) : textColor);
+            var alignment = (TextOnly || ShowChevron) ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter;
+            bool showCaption = !IconOnly || (navigation && box.Width > bounds.Left + 8 * scale);
             if (Icon != UiIcon.None)
             {
-                float size = UiStyle.Space20 * scale;
-                float left = IconOnly && !navigation ? (Width - size) / 2 : UiStyle.Space12 * scale;
-                UiStyle.DrawIcon(e.Graphics, Icon, new RectangleF(left, (Height - size) / 2, size, size), textColor, SidebarProgress);
+                float size = (navigation ? 17F : 16F) * scale;
+                float left = IconOnly && !navigation ? (Width - size) / 2F :
+                    (navigation ? Math.Min(box.Width - size, (40F * scale - size) / 2F) : 12F * scale);
+                if (navigation && IconOnly && !showCaption) left = (box.Width - size) / 2F;
+                UiStyle.DrawIcon(e.Graphics, Icon, new RectangleF(left, (Height - size) / 2F, size, size), iconColor, SidebarProgress);
                 alignment = TextFormatFlags.Left;
             }
-            if (!IconOnly || navigation && box.Width > bounds.Left)
+            if (showCaption)
                 TextRenderer.DrawText(e.Graphics, Text, Font, bounds, textColor,
                     alignment | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | CaptionFlags);
+            if (ShowChevron)
+            {
+                float chevSize = 14F * scale;
+                float chevLeft = Width - UiStyle.Scale(this, UiStyle.Space12) - chevSize;
+                UiStyle.DrawIcon(e.Graphics, UiIcon.Chevron, new RectangleF(chevLeft, (Height - chevSize) / 2F, chevSize, chevSize),
+                    AppTheme.Text(AppTheme.Subtle), chevron.Current);
+            }
             if (Focused && ShowFocusCues)
-                using (var outline = UiStyle.RoundRect(RectangleF.Inflate(box, -1, -1), radius))
-                using (var focus = new Pen(AppTheme.Focus, Math.Max(1F, scale)))
+            {
+                float focusStroke = Math.Max(1.5F, 1.8F * scale);
+                using (var outline = UiStyle.RoundRect(RectangleF.Inflate(box, -focusStroke / 2F, -focusStroke / 2F), Math.Max(1F, radius - 1F)))
+                using (var focus = new Pen(AppTheme.Focus, focusStroke))
                     e.Graphics.DrawPath(focus, outline);
+            }
         }
     }
 }

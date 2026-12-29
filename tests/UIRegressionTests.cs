@@ -102,26 +102,121 @@ namespace SteamDirect {
     Check(AppTheme.Contrast(AppTheme.AccentForeground,AppTheme.Background(AppTheme.Accent))>=4.5,"Primary button contrast.");
    }
    AppTheme.SetTheme(true, AppTheme.DefaultAccent);
-   Check(AppTheme.ColorCode(AppTheme.Background(AppTheme.Page)) == "#101216" &&
-       AppTheme.ColorCode(AppTheme.Background(AppTheme.Rail)) == "#15191F" &&
-       AppTheme.ColorCode(AppTheme.Background(AppTheme.Surface)) == "#1A1F27" &&
-       AppTheme.ColorCode(AppTheme.Background(AppTheme.ElevatedSurface)) == "#222832" &&
-       AppTheme.ColorCode(AppTheme.Background(AppTheme.Pill)) == "#303640" &&
-       AppTheme.ColorCode(AppTheme.Edge) == "#303640" &&
-       AppTheme.ColorCode(AppTheme.Divider) == "#262C35" &&
-       AppTheme.ColorCode(AppTheme.Focus) == "#A5ABB4", "Neutral dark surface and focus tokens.");
-   Check(AppTheme.ColorCode(AppTheme.Text(AppTheme.Ink)) == "#F3F4F6" &&
-       AppTheme.ColorCode(AppTheme.Text(AppTheme.Muted)) == "#A5ABB4" &&
-       AppTheme.ColorCode(AppTheme.Text(AppTheme.Error)) == "#D96B6B" &&
-       AppTheme.ColorCode(AppTheme.Text(AppTheme.Warning)) == "#D9A441" &&
-       AppTheme.ColorCode(AppTheme.Text(AppTheme.Success)) == "#4CAF79", "Neutral dark text and state tokens.");
-   AppTheme.SetTheme(true, "#6750A4");
-   Check(AppTheme.ColorCode(AppTheme.Background(AppTheme.Accent)) == "#D1D5DB" &&
-       AppTheme.Focus.R == AppTheme.Focus.G && AppTheme.Focus.G == AppTheme.Focus.B,
-       "Saved legacy colors keep a neutral action and keyboard focus.");
-   Check(UiStyle.LeadTitle.SizeInPoints == 21 && UiStyle.PageTitle.SizeInPoints == 18 &&
-       UiStyle.SectionTitle.SizeInPoints == 13.5F && UiStyle.Body.SizeInPoints == 10.5F &&
-       UiStyle.Caption.SizeInPoints == 9, "Fluent typography must use logical pixels at 96 DPI.");
+   Check(AppTheme.ColorCode(AppTheme.Background(AppTheme.Page)) == "#141416" &&
+       AppTheme.ColorCode(AppTheme.Background(AppTheme.Rail)) == "#1E1E20" &&
+       AppTheme.ColorCode(AppTheme.Background(AppTheme.Surface)) == "#222225" &&
+       AppTheme.ColorCode(AppTheme.Background(AppTheme.ElevatedSurface)) == "#28282C" &&
+       AppTheme.ColorCode(AppTheme.Background(AppTheme.InputSurface)) == "#1A1A1D" &&
+       AppTheme.ColorCode(AppTheme.Edge) == "#323235" &&
+       AppTheme.ColorCode(AppTheme.Divider) == "#2D2D31", "macOS Sequoia dark surface tokens.");
+   Check(AppTheme.ColorCode(AppTheme.Text(AppTheme.Ink)) == "#F5F5F7" &&
+       AppTheme.ColorCode(AppTheme.Text(AppTheme.Muted)) == "#98989D" &&
+       AppTheme.ColorCode(AppTheme.Background(AppTheme.Accent)) == "#0071E3" &&
+       AppTheme.Contrast(AppTheme.AccentForeground, AppTheme.Background(AppTheme.Accent)) >= 4.5 &&
+       AppTheme.Contrast(AppTheme.Text(AppTheme.Error), AppTheme.Background(AppTheme.Surface)) >= 4.5 &&
+       AppTheme.Contrast(AppTheme.Text(AppTheme.Warning), AppTheme.Background(AppTheme.Surface)) >= 4.5 &&
+       AppTheme.Contrast(AppTheme.Text(AppTheme.Success), AppTheme.Background(AppTheme.Surface)) >= 4.5,
+       "macOS Sequoia dark text, Apple Blue button contrast, and semantic state tokens.");
+   AppTheme.SetTheme(false, AppTheme.DefaultAccent);
+   Check(AppTheme.ColorCode(AppTheme.Background(AppTheme.Page)) == "#F5F5F7" &&
+       AppTheme.ColorCode(AppTheme.Background(AppTheme.Rail)) == "#EFEFF4" &&
+       AppTheme.ColorCode(AppTheme.Background(AppTheme.Accent)) == "#0071E3" &&
+       AppTheme.ColorCode(AppTheme.Text(AppTheme.Ink)) == "#1D1D1F" &&
+       AppTheme.Contrast(AppTheme.PrimaryHover, AppTheme.Background(AppTheme.Page)) >= 2.5 &&
+       AppTheme.Contrast(AppTheme.AccentForeground, AppTheme.PrimaryHover) >= 4.5,
+       "macOS Sequoia light tokens and high-contrast primary hover.");
+   foreach (string testColor in new[] { "#B8F3CE", "#6750A4", "#FF0000", "#FFFFFF", "#000000", "#30D158" })
+   {
+       AppTheme.SetTheme(true, testColor);
+       Check(AppTheme.Contrast(AppTheme.AccentForeground, AppTheme.Background(AppTheme.Accent)) >= 4.5 &&
+           AppTheme.Contrast(AppTheme.Text(AppTheme.Accent), AppTheme.Background(AppTheme.Surface)) >= 4.5,
+           "Auto WCAG contrast engine must keep >= 4.5 for " + testColor);
+   }
+   AppTheme.SetTheme(true, AppTheme.DefaultAccent);
+   using (var settings = new SettingsWindow(true, false, 7, true, AppTheme.DefaultAccent))
+   {
+    Check(AppTheme.AccentPresets.Length == 6, "Settings must expose 6 macOS preset accent dots.");
+    var daysField = (NumericUpDown)typeof(SettingsWindow).GetField("days", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(settings);
+    Check(daysField is DarkNumericUpDown, "Settings retention input must use themed DarkNumericUpDown.");
+    settings.ShowInTaskbar = false;
+    settings.StartPosition = FormStartPosition.Manual;
+    settings.Location = new Point(-20000, -20000);
+    settings.Show();
+    Application.DoEvents();
+    RoundedButton logsToggle = null;
+    RoundedButton cleanupButton = null;
+    var pending = new Stack<Control>();
+    pending.Push(settings);
+    while (pending.Count > 0)
+    {
+     var node = pending.Pop();
+     var rb = node as RoundedButton;
+     if (rb != null && rb.AccessibleName == "日志与诊断") logsToggle = rb;
+     if (rb != null && rb.Text == "清理过期日志") cleanupButton = rb;
+     foreach (Control child in node.Controls) pending.Push(child);
+    }
+    Check(logsToggle != null && cleanupButton != null, "Settings must include disclosure and cleanup controls.");
+    logsToggle.PerformClick();
+    Application.DoEvents();
+    Check(TextRenderer.MeasureText(cleanupButton.Text, cleanupButton.Font, Size.Empty, RoundedButton.CaptionFlags).Width <= cleanupButton.CaptionBounds.Width,
+        "Cleanup button caption must not be clipped after expanding logs section.");
+    logsToggle.PerformClick();
+    settings.Hide();
+    settings.ShowSaved();
+    var feedback = (Label)typeof(SettingsWindow).GetField("feedback", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(settings);
+    Check(feedback.Text == "设置已保存" && feedback.ForeColor.ToArgb() == AppTheme.Text(AppTheme.Success).ToArgb(),
+        "ShowSaved displays success color.");
+    var nightToggle = (CheckBox)typeof(SettingsWindow).GetField("night", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(settings);
+    nightToggle.Checked = false;
+    Check(feedback.Text.Length == 0, "Editing a setting clears stale saved feedback.");
+    var colorInput = (TextBox)typeof(SettingsWindow).GetField("colorCode", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(settings);
+    colorInput.Text = "bad";
+    Check(!settings.ValidateThemeColor() && feedback.ForeColor.ToArgb() == AppTheme.Text(AppTheme.Error).ToArgb(),
+        "Invalid color sets error feedback color.");
+    settings.Reload(new UserPreferences { ThemeColor = "#30D158", NightMode = true, RetentionDays = 14 }, false);
+    var preview = (Color)typeof(SettingsWindow).GetField("selectedColor", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(settings);
+    Check(AppTheme.ColorCode(preview) == "#30D158" && feedback.Text.Length == 0,
+        "Reload synchronizes color preview and clears feedback.");
+   }
+   using (var network = new NetworkWindow(msg => { }))
+   {
+    var progressBar = (ProgressBar)typeof(NetworkWindow).GetField("progressBar", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(network);
+    Check(!progressBar.Visible, "Network diagnostics progress bar must stay hidden when idle.");
+    var conclusionBox = (TextBox)typeof(NetworkWindow).GetField("conclusion", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(network);
+    network.ShowInTaskbar = false;
+    network.StartPosition = FormStartPosition.Manual;
+    network.Location = new Point(-20000, -20000);
+    network.Show();
+    Application.DoEvents();
+    int beforeHeight = conclusionBox.Height;
+    conclusionBox.Text = "1. 本地网络接口可达，DNS 解析正常。\r\n2. 检测到系统代理未开启，直连路由无劫持。\r\n3. Steam 服务节点 TCP 连接正常，延迟约 48ms。\r\n4. CS2 进程当前未运行，跳过对局内抓包诊断。\r\n5. 若仍出现连接超时，请检查路由器 NAT 与防火墙规则。";
+    Application.DoEvents();
+    Check(conclusionBox.Height > beforeHeight, "Network diagnostics conclusion box must auto-grow for multi-line Chinese text.");
+    network.Hide();
+    var states = (Label[])typeof(NetworkWindow).GetField("states", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(network);
+    var badges = (StatusBadge[])typeof(NetworkWindow).GetField("badges", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(network);
+    AppTheme.SetForeground(states[0], AppTheme.Success);
+    states[0].Text = "检测中";
+    typeof(NetworkWindow).GetMethod("MarkIncomplete", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(network, new object[] { "已取消" });
+    Check(states[0].Text == "已取消" && badges[0].BadgeText == "已取消" && states[0].ForeColor.ToArgb() == AppTheme.Text(AppTheme.Muted).ToArgb(),
+        "MarkIncomplete resets stale semantic foreground color and badge text.");
+   }
+   using (var bar = new DarkScrollBar())
+   {
+    bar.EnableContentHover();
+    bar.SetRange(100, 20, 0);
+    bar.SetContentHover(true);
+   }
+   Check(Motion.ActiveCount == 0, "Disposing DarkScrollBar releases its motion subscriptions.");
+   Button disclosureProbe;
+   using (var row = UiStyle.CreateDisclosure("测试折叠", UiIcon.Steps, out disclosureProbe))
+   {
+       Check(!disclosureProbe.Text.Contains("+") && !disclosureProbe.Text.Contains("−") &&
+           ((RoundedButton)disclosureProbe).ShowChevron, "Disclosure rows must use rotating chevron without bare + character.");
+   }
+   Check(UiStyle.LeadTitle.SizeInPoints == 18 && UiStyle.PageTitle.SizeInPoints == 16.5F &&
+       UiStyle.SectionTitle.SizeInPoints == 11.25F && UiStyle.Body.SizeInPoints == 9.75F &&
+       UiStyle.Caption.SizeInPoints == 9, "macOS Sequoia typography scale must match 24/22/15/13/12px at 96 DPI.");
    WindowEnvironment.OffscreenTests=true; Motion.Reduced=true;
    Motion.IsGaming=null; Motion.Reduced=false; return checks;
   }
