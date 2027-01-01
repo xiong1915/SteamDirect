@@ -139,19 +139,20 @@ namespace SteamDirect
         internal event Action CancelRequested;
 #pragma warning restore 67
         internal Action Synchronize;
+        private Action syncRowsOnEnter;
 
         private bool reloading;
         private readonly Label feedback = new Label();
         private readonly StatusBadge savedBadge = new StatusBadge();
         private readonly System.Windows.Forms.Timer savedTimer = new System.Windows.Forms.Timer { Interval = 2200 };
-        private readonly CheckBox tray = new ToggleSwitch();
-        private readonly CheckBox startup = new ToggleSwitch();
-        private readonly CheckBox night = new ToggleSwitch();
+        private readonly ToggleSwitch tray = new ToggleSwitch();
+        private readonly ToggleSwitch startup = new ToggleSwitch();
+        private readonly ToggleSwitch night = new ToggleSwitch();
         private readonly NumericUpDown days = new DarkNumericUpDown();
         private readonly TextBox colorCode = new TextBox();
         private readonly TextBox logDirectoryBox = new TextBox();
-        private readonly CheckBox reduce = new ToggleSwitch();
-        private readonly CheckBox diagnostic = new ToggleSwitch();
+        private readonly ToggleSwitch reduce = new ToggleSwitch();
+        private readonly ToggleSwitch diagnostic = new ToggleSwitch();
         private readonly SwatchDot[] swatchDots = new SwatchDot[AppTheme.AccentPresets.Length];
         private Color selectedColor;
         private string committedLogDirectory;
@@ -215,7 +216,11 @@ namespace SteamDirect
             }
         }
 
-        public void EnterPage() { if (Synchronize != null) Synchronize(); }
+        public void EnterPage()
+        {
+            if (Synchronize != null) Synchronize();
+            if (syncRowsOnEnter != null) syncRowsOnEnter();
+        }
         public void LeavePage() { }
 
         internal void Reload(UserPreferences preferences, bool autoStart)
@@ -224,11 +229,11 @@ namespace SteamDirect
             SuspendLayout();
             try
             {
-                tray.Checked = preferences.TrayEnabled;
-                startup.Checked = autoStart;
-                night.Checked = preferences.NightMode;
-                reduce.Checked = preferences.ReduceMotion;
-                diagnostic.Checked = preferences.WindowDiagnostics;
+                tray.SetCheckedImmediate(preferences.TrayEnabled);
+                startup.SetCheckedImmediate(autoStart);
+                night.SetCheckedImmediate(preferences.NightMode);
+                reduce.SetCheckedImmediate(preferences.ReduceMotion);
+                diagnostic.SetCheckedImmediate(preferences.WindowDiagnostics);
                 days.Value = Math.Max(days.Minimum, Math.Min(days.Maximum, preferences.RetentionDays));
                 if (colorCode.Text != preferences.ThemeColor) colorCode.Text = preferences.ThemeColor;
                 Color parsed;
@@ -336,7 +341,7 @@ namespace SteamDirect
             headerBar.Controls.Add(savedBadge, 2, 0);
             layout.Controls.Add(headerBar, 0, 0);
 
-            var viewport = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty };
+            var viewport = new SmoothScrollPanel { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty };
             var stack = UiStyle.Grid(1, 9);
             stack.Dock = DockStyle.Top;
             stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -372,8 +377,8 @@ namespace SteamDirect
             appearanceGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 1));
             appearanceGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, compactRowH));
 
-            night.Checked = nightMode;
-            reduce.Checked = reduceMotion;
+            night.SetCheckedImmediate(nightMode);
+            reduce.SetCheckedImmediate(reduceMotion);
             appearanceGrid.Controls.Add(CreateSwitchRow("深色模式", "使用深邃灰黑表面与高对比文字", night), 0, 0);
             appearanceGrid.Controls.Add(new InsetRule { Dock = DockStyle.Fill }, 0, 1);
             appearanceGrid.Controls.Add(CreateSwitchRow("减少动画", "开启后动效立即落位，无过渡延迟", reduce), 0, 2);
@@ -391,8 +396,8 @@ namespace SteamDirect
             startupGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 1));
             startupGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, switchRowH));
 
-            startup.Checked = autoStart;
-            tray.Checked = trayEnabled;
+            startup.SetCheckedImmediate(autoStart);
+            tray.SetCheckedImmediate(trayEnabled);
             startupGrid.Controls.Add(CreateSwitchRow("开机自启", "登录 Windows 后静默驻留托盘", startup), 0, 0);
             startupGrid.Controls.Add(new InsetRule { Dock = DockStyle.Fill }, 0, 1);
             startupGrid.Controls.Add(CreateSwitchRow("关闭时最小化到托盘", "点击关闭按钮时隐藏到通知区域", tray), 0, 2);
@@ -477,7 +482,7 @@ namespace SteamDirect
             };
             cleanRow.Controls.Add(cleanup, 1, 0);
 
-            diagnostic.Checked = windowDiagnostics;
+            diagnostic.SetCheckedImmediate(windowDiagnostics);
 
             detailsGrid.Controls.Add(new InsetRule { Dock = DockStyle.Fill, InsetLeft = 0 }, 0, 0);
             detailsGrid.Controls.Add(dirRow, 0, 1);
@@ -552,8 +557,9 @@ namespace SteamDirect
                 }
                 finally { syncingRows = false; }
             };
+            syncRowsOnEnter = () => syncScaledRows(false);
             Load += (sender, args) => syncScaledRows(true);
-            viewport.SizeChanged += (sender, args) => syncScaledRows(false);
+            DpiChangedAfterParent += (sender, args) => syncScaledRows(false);
             advanced.Click += (sender, args) =>
             {
                 bool expand = !detailsGrid.Visible;
@@ -641,6 +647,19 @@ namespace SteamDirect
             aboutWrap.Controls.Add(aboutCard, 0, 1);
             stack.Controls.Add(aboutWrap, 0, 8);
 
+            int lastAboutDpi = -1;
+            syncRowsOnEnter = () =>
+            {
+                int dpi = UiStyle.Dpi(stack);
+                if (lastAboutDpi != dpi)
+                {
+                    lastAboutDpi = dpi;
+                    aboutWrap.Margin = new Padding(0, UiStyle.Scale(stack, spacerH), 0, 0);
+                    aboutWrap.RowStyles[0].Height = UiStyle.Scale(stack, captionH);
+                    aboutWrap.RowStyles[1].Height = UiStyle.Scale(stack, aboutH);
+                }
+                syncScaledRows(false);
+            };
             syncScaledRows(true);
             viewport.Controls.Add(stack);
             layout.Controls.Add(viewport, 0, 1);
@@ -681,48 +700,115 @@ namespace SteamDirect
             return card;
         }
 
+        private sealed class SmoothScrollPanel : Panel
+        {
+            private readonly Motion.Value scrollMotion;
+            private int targetY;
+
+            internal SmoothScrollPanel()
+            {
+                DoubleBuffered = true;
+                scrollMotion = new Motion.Value(this, 0F, () =>
+                {
+                    int max = Math.Max(0, VerticalScroll.Maximum - ClientSize.Height + 1);
+                    int next = Math.Max(0, Math.Min(max, (int)Math.Round(scrollMotion.Current)));
+                    AutoScrollPosition = new Point(-AutoScrollPosition.X, next);
+                });
+            }
+
+            protected override void OnMouseWheel(MouseEventArgs e)
+            {
+                if (!Motion.Allowed || WindowEnvironment.OffscreenTests || !VerticalScroll.Visible)
+                {
+                    base.OnMouseWheel(e);
+                    return;
+                }
+                int max = Math.Max(0, DisplayRectangle.Height - ClientSize.Height);
+                int currentY = -AutoScrollPosition.Y;
+                if (Motion.ActiveCount == 0 || Math.Abs(scrollMotion.Current - currentY) > 2F)
+                    targetY = currentY;
+                int delta = (int)Math.Round(e.Delta / 120.0 * UiStyle.Scale(this, 76));
+                targetY = Math.Max(0, Math.Min(max, targetY - delta));
+                scrollMotion.To(targetY, 160);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing && scrollMotion != null) scrollMotion.Dispose();
+                base.Dispose(disposing);
+            }
+        }
+
+        private sealed class SwitchRowPanel : Panel
+        {
+            private readonly Label titleLabel;
+            private readonly Label subtitleLabel;
+            private readonly CheckBox toggle;
+            private readonly int padX;
+
+            internal SwitchRowPanel(string title, string subtitle, CheckBox toggle, int padX)
+            {
+                this.toggle = toggle;
+                this.padX = padX;
+                Dock = DockStyle.Fill;
+                Margin = Padding.Empty;
+                BackColor = AppTheme.Surface;
+
+                titleLabel = new Label
+                {
+                    Text = title,
+                    Margin = Padding.Empty,
+                    Font = UiStyle.Body,
+                    ForeColor = AppTheme.Ink,
+                    TextAlign = ContentAlignment.BottomLeft,
+                    AutoEllipsis = true
+                };
+                subtitleLabel = new Label
+                {
+                    Text = subtitle,
+                    Margin = Padding.Empty,
+                    Font = UiStyle.Caption,
+                    ForeColor = AppTheme.Muted,
+                    TextAlign = ContentAlignment.TopLeft,
+                    AutoEllipsis = true
+                };
+
+                toggle.Text = "";
+                toggle.AccessibleName = title;
+                toggle.Dock = DockStyle.None;
+                toggle.Size = new Size(44, 26);
+                toggle.Margin = Padding.Empty;
+
+                Controls.Add(titleLabel);
+                Controls.Add(subtitleLabel);
+                Controls.Add(toggle);
+            }
+
+            protected override void OnLayout(LayoutEventArgs levent)
+            {
+                base.OnLayout(levent);
+                if (titleLabel == null || subtitleLabel == null || toggle == null) return;
+                int px = UiStyle.Scale(this, padX);
+                int py = UiStyle.Scale(this, 6);
+                int gap = UiStyle.Scale(this, 12);
+                int toggleW = toggle.Width;
+                int toggleH = toggle.Height;
+                int toggleX = Math.Max(px, Width - px - toggleW);
+                int toggleY = Math.Max(0, (Height - toggleH) / 2);
+                toggle.SetBounds(toggleX, toggleY, toggleW, toggleH);
+
+                int textW = Math.Max(1, toggleX - px - gap);
+                int innerH = Math.Max(2, Height - py * 2);
+                int topH = (int)Math.Round(innerH * 0.52);
+                int bottomH = Math.Max(1, innerH - topH);
+                titleLabel.SetBounds(px, py, textW, topH);
+                subtitleLabel.SetBounds(px, py + topH, textW, bottomH);
+            }
+        }
+
         private static Control CreateSwitchRow(string title, string subtitle, CheckBox toggle, int padX = UiStyle.Space16)
         {
-            var row = UiStyle.Grid(2, 1);
-            row.Padding = new Padding(padX, 6, padX, 6);
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-            var textGrid = UiStyle.Grid(1, 2);
-            textGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            textGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 52));
-            textGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 48));
-            textGrid.Controls.Add(new Label
-            {
-                Text = title,
-                Dock = DockStyle.Fill,
-                Margin = Padding.Empty,
-                Font = UiStyle.Body,
-                ForeColor = AppTheme.Ink,
-                TextAlign = ContentAlignment.BottomLeft,
-                AutoEllipsis = true
-            }, 0, 0);
-            textGrid.Controls.Add(new Label
-            {
-                Text = subtitle,
-                Dock = DockStyle.Fill,
-                Margin = Padding.Empty,
-                Font = UiStyle.Caption,
-                ForeColor = AppTheme.Muted,
-                TextAlign = ContentAlignment.TopLeft,
-                AutoEllipsis = true
-            }, 0, 1);
-
-            toggle.Text = "";
-            toggle.AccessibleName = title;
-            toggle.Dock = DockStyle.None;
-            toggle.Anchor = AnchorStyles.Right;
-            toggle.Size = new Size(44, 26);
-            toggle.Margin = Padding.Empty;
-            row.Controls.Add(textGrid, 0, 0);
-            row.Controls.Add(toggle, 1, 0);
-            return row;
+            return new SwitchRowPanel(title, subtitle, toggle, padX);
         }
 
         private Control CreateAccentColorRow()

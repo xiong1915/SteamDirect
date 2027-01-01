@@ -371,6 +371,9 @@ namespace SteamDirect
         private readonly int baseFixedHeight;
         private bool detailsExpanded = true;
         private bool adjustingHeights;
+        private int lastMeasuredWidth = -1, lastMeasuredDpi = -1;
+        private bool lastMeasuredExpanded;
+        private string lastMeasuredConc, lastMeasuredDet;
 
         private readonly object bufferLock = new object();
         private readonly StringBuilder pendingDetails = new StringBuilder();
@@ -524,7 +527,7 @@ namespace SteamDirect
             progress.Margin = Padding.Empty;
             progress.TextAlign = ContentAlignment.MiddleLeft;
             progress.ForeColor = AppTheme.Muted;
-            progress.Font = UiStyle.MonoCaption;
+            progress.Font = UiStyle.Caption;
             progress.AutoEllipsis = true;
             metaRow.Controls.Add(progress, 0, 0);
 
@@ -729,13 +732,24 @@ namespace SteamDirect
         private void SyncAdaptiveHeights()
         {
             if (adjustingHeights || root == null || viewport == null || IsDisposed || Disposing) return;
+            int dpi = UiStyle.Dpi(this);
+            int availWidth = Math.Max(UiStyle.Scale(this, 240), root.ClientSize.Width - root.Padding.Horizontal - UiStyle.Scale(this, 40));
+            string concText = string.IsNullOrEmpty(conclusion.Text) ? "等待检测。" : conclusion.Text;
+            string detText = !detailsExpanded ? "" : (string.IsNullOrEmpty(details.Text) ? " " : details.Text);
+            if (lastMeasuredWidth == availWidth && lastMeasuredDpi == dpi && lastMeasuredExpanded == detailsExpanded &&
+                string.Equals(lastMeasuredConc, concText, StringComparison.Ordinal) &&
+                string.Equals(lastMeasuredDet, detText, StringComparison.Ordinal))
+                return;
             adjustingHeights = true;
             try
             {
-                float scale = UiStyle.Dpi(this) / 96F;
-                int availWidth = Math.Max(UiStyle.Scale(this, 240), root.ClientSize.Width - root.Padding.Horizontal - UiStyle.Scale(this, 40));
+                lastMeasuredWidth = availWidth;
+                lastMeasuredDpi = dpi;
+                lastMeasuredExpanded = detailsExpanded;
+                lastMeasuredConc = concText;
+                lastMeasuredDet = detText;
+                float scale = dpi / 96F;
 
-                string concText = string.IsNullOrEmpty(conclusion.Text) ? "等待检测。" : conclusion.Text;
                 Size concSize = TextRenderer.MeasureText(concText, conclusion.Font,
                     new Size(availWidth, int.MaxValue),
                     TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix);
@@ -748,7 +762,6 @@ namespace SteamDirect
                 }
                 else
                 {
-                    string detText = string.IsNullOrEmpty(details.Text) ? " " : details.Text;
                     Size detSize = TextRenderer.MeasureText(detText, details.Font,
                         new Size(availWidth, int.MaxValue),
                         TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix);

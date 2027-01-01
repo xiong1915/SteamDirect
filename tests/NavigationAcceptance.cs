@@ -126,15 +126,16 @@ namespace SteamDirect
                                 var timeline = (Control)Field(main, "timeline");
                                 var logToggle = (Button)Field(main, "logToggle");
                                 var flowToggle = (Button)Field(main, "flowToggle");
-                                Need(!log.Visible && !timeline.Visible, "Overview secondary sections must start collapsed");
+                                Need(!log.Visible && timeline.Visible && timeline.Height >= UiStyle.Scale(timeline, 120), "Overview flow section must start expanded and log collapsed");
                                 flowToggle.PerformClick();
-                                Need(timeline.Visible && timeline.Height >= UiStyle.Scale(timeline, 280), "Flow disclosure did not show its content");
+                                Need(!timeline.Visible, "Flow disclosure did not collapse");
                                 flowToggle.PerformClick();
+                                Need(timeline.Visible && timeline.Height >= UiStyle.Scale(timeline, 120), "Flow disclosure did not re-expand");
                                 logToggle.PerformClick();
                                 Need(log.Visible && log.Height >= UiStyle.Scale(log, 80) && log.TextLength > 0, "Log disclosure did not show its content");
                                 CaptureCurrent(main,args[0],"overview-log.png");
                                 logToggle.PerformClick();
-                                Need(!log.Visible && !timeline.Visible, "Overview sections did not collapse");
+                                Need(!log.Visible && timeline.Visible, "Overview log section did not collapse while keeping flow expanded");
                             }
                             if(i>=8&&(i-7)%25==0){GC.Collect();GC.WaitForPendingFinalizers();Console.WriteLine("CHECKPOINT switches="+(i-7)+" GDI="+GetGuiResources(Process.GetCurrentProcess().Handle,0)+" private_MB="+(Process.GetCurrentProcess().PrivateMemorySize64/1048576.0).ToString("F1"));}
                         }
@@ -306,6 +307,10 @@ namespace SteamDirect
                     bool compact = (float)progress.GetValue(toggle) == 1F;
                     Need(compact == (host.RailOffset == 0) && host.RailOffset == (compact ? 0 : UiStyle.Scale(main, UiStyle.SidebarWidth) - UiStyle.Scale(main, UiStyle.CollapsedSidebarWidth)), "Sidebar reserved the wrong width");
                     Need(toggle.Parent.Controls.OfType<PictureBox>().Single().Visible == !compact, "Compact sidebar exposed part of the mascot");
+                    var navLinks = (Dictionary<string, Button>)Field(main, "navigation");
+                    foreach (RoundedButton link in navLinks.Values)
+                        Need(link.IconOnly == compact && Math.Abs(link.SidebarProgress - (compact ? 1F : 0F)) < .01F,
+                            "Sidebar link state out of sync: " + link.Text + " progress=" + link.SidebarProgress + " iconOnly=" + link.IconOnly);
                 }
             }
             finally { page.SizeChanged -= resized; page.LocationChanged -= moved; }

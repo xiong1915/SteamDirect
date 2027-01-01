@@ -65,6 +65,9 @@ namespace SteamDirect
         private readonly Control content;
         private int minimumHeight;
         private readonly DarkScrollBar scroll = new DarkScrollBar();
+        private readonly Motion.Value scrollMotion;
+        private int targetScroll;
+        private bool contentHovered;
         private bool arranging;
         private EventHandler enterHandler, leaveHandler;
 
@@ -78,15 +81,29 @@ namespace SteamDirect
             DoubleBuffered = true;
             content.Dock = DockStyle.None;
             scroll.EnableContentHover();
+            scrollMotion = new Motion.Value(this, 0F, () =>
+            {
+                int pos = (int)Math.Round(scrollMotion.Current);
+                int max = Math.Max(0, content.Height - Height);
+                pos = Math.Max(0, Math.Min(max, pos));
+                scroll.SetRange(max, Math.Max(1, Height), pos);
+                if (content.Top != -scroll.Value) content.Top = -scroll.Value;
+            });
             Controls.Add(content);
             Controls.Add(scroll);
             scroll.BringToFront();
             scroll.ScrollTo += ScrollTo;
-            enterHandler = (sender, args) => scroll.SetContentHover(true);
+            enterHandler = (sender, args) =>
+            {
+                if (!contentHovered) { contentHovered = true; scroll.SetContentHover(true); }
+            };
             leaveHandler = (sender, args) =>
             {
-                if (!IsDisposed && !ClientRectangle.Contains(PointToClient(Cursor.Position)))
+                if (contentHovered && !IsDisposed && !ClientRectangle.Contains(PointToClient(Cursor.Position)))
+                {
+                    contentHovered = false;
                     scroll.SetContentHover(false);
+                }
             };
             MouseEnter += enterHandler;
             MouseLeave += leaveHandler;
@@ -118,6 +135,7 @@ namespace SteamDirect
         {
             if (disposing)
             {
+                scrollMotion.Dispose();
                 MouseEnter -= enterHandler;
                 MouseLeave -= leaveHandler;
                 if (content != null) DetachHover(content);
@@ -127,14 +145,19 @@ namespace SteamDirect
 
         internal void ScrollTo(int value)
         {
-            scroll.SetRange(Math.Max(0, content.Height - Height), Math.Max(1, Height), value);
+            int max = Math.Max(0, content.Height - Height);
+            targetScroll = Math.Max(0, Math.Min(max, value));
+            scrollMotion.Set(targetScroll);
+            scroll.SetRange(max, Math.Max(1, Height), targetScroll);
             if (content.Top != -scroll.Value) content.Top = -scroll.Value;
         }
         internal void SetMinimumHeight(int height)
         {
             if (minimumHeight == height) return;
+            int oldActual = Math.Max(Height, UiStyle.Scale(this, minimumHeight));
             minimumHeight = height;
-            PerformLayout();
+            int newActual = Math.Max(Height, UiStyle.Scale(this, minimumHeight));
+            if (oldActual != newActual) PerformLayout();
         }
         internal void RevealTop(Control target, int height)
         {
@@ -153,7 +176,10 @@ namespace SteamDirect
                 base.OnLayout(args);
                 int height = Math.Max(Height, UiStyle.Scale(this, minimumHeight));
                 int barWidth = height > Height ? UiStyle.Scale(this, 10) : 0;
-                scroll.SetRange(Math.Max(0, height - Height), Math.Max(1, Height), scroll.Value);
+                int max = Math.Max(0, height - Height);
+                targetScroll = Math.Max(0, Math.Min(max, targetScroll));
+                scrollMotion.Set(Math.Min(max, scroll.Value));
+                scroll.SetRange(max, Math.Max(1, Height), scroll.Value);
                 scroll.Bounds = new Rectangle(Math.Max(0, Width - barWidth), 0, barWidth, Height);
                 int availableWidth = Math.Max(1, Width - barWidth);
                 content.Bounds = new Rectangle(0, -scroll.Value, availableWidth, height);
@@ -163,8 +189,18 @@ namespace SteamDirect
         protected override void OnMouseWheel(MouseEventArgs args)
         {
             base.OnMouseWheel(args);
-            ScrollTo(scroll.Value - Math.Sign(args.Delta) * UiStyle.Scale(this, 48));
-            scroll.SetContentHover(true);
+            int max = Math.Max(0, content.Height - Height);
+            int delta = (int)Math.Round(args.Delta / 120.0 * UiStyle.Scale(this, 76));
+            int next = Math.Max(0, Math.Min(max, targetScroll - delta));
+            if (next != targetScroll)
+            {
+                targetScroll = next;
+                if (Motion.Allowed && !WindowEnvironment.OffscreenTests)
+                    scrollMotion.SpringTo(targetScroll, 170);
+                else
+                    ScrollTo(targetScroll);
+            }
+            if (!contentHovered) { contentHovered = true; scroll.SetContentHover(true); }
         }
     }
 
@@ -373,11 +409,11 @@ namespace SteamDirect
     {
         internal const int Space4 = 4, Space8 = 8, Space12 = 12, Space16 = 16, Space20 = 20,
             Space24 = 24, Space32 = 32, Space40 = 40, Space48 = 48;
-        internal const int HeaderHeight = 48, ButtonHeight = 36, CompactHeight = 32, Gap = Space12, SmallGap = Space8;
+        internal const int HeaderHeight = 44, ButtonHeight = 36, CompactHeight = 32, Gap = Space12, SmallGap = Space8;
         internal const int LargeButtonHeight = 36, AppHeaderHeight = Space48, StatusBarHeight = Space32,
             SidebarWidth = 216, CollapsedSidebarWidth = 64, MinimumWindowWidth = 960, MinimumWindowHeight = 640,
             CompactWindowWidth = 860, CompactWindowHeight = 540, ExpandedSidebarBreakpoint = 1120;
-        internal const int ButtonMotion = 110, StatusMotion = 180, PageMotion = 200;
+        internal const int ButtonMotion = 140, StatusMotion = 200, PageMotion = 220;
         internal const float SmallRadius = 6, ControlRadius = 8, CardRadius = 12, DialogRadius = 14, NavigationRadius = ControlRadius;
         internal const int SpinnerPeriodMs = 1500;
 
@@ -398,7 +434,7 @@ namespace SteamDirect
         internal static readonly Font Subtitle = FontAt(14, true);
         internal static readonly Font DiagramCaption = new Font(Family, 12F, FontStyle.Regular, GraphicsUnit.Pixel);
         internal static readonly Font DiagramTitle = new Font(Family, 14F, FontStyle.Bold, GraphicsUnit.Pixel);
-        internal static Padding PagePadding { get { return new Padding(36, 28, 36, 28); } }
+        internal static Padding PagePadding { get { return new Padding(32, 22, 32, 24); } }
         internal static Padding CardPadding { get { return new Padding(Space20); } }
         internal static Padding DensePadding { get { return new Padding(Space16); } }
 
@@ -415,7 +451,11 @@ namespace SteamDirect
             return "Microsoft YaHei UI";
         }
 
-        private static int NativeDpi(Control control) { Control root = control; while (root.Parent != null) root = root.Parent; return root.DeviceDpi; }
+        private static int NativeDpi(Control control)
+        {
+            Control root = control.TopLevelControl ?? control;
+            return root.DeviceDpi;
+        }
         internal static int Dpi(Control control) { return WindowEnvironment.OffscreenTests && WindowEnvironment.LayoutDpi > 0 ? WindowEnvironment.LayoutDpi : NativeDpi(control); }
         internal static Color ParentSurface(Control control)
         {

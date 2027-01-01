@@ -23,27 +23,41 @@ namespace SteamDirect
         {
             var area = DisplayRectangle;
             int free = Math.Max(0, area.Width - offset);
-            // Constrain readable content width to 860px + 36px*2 page horizontal padding.
-            int width = Math.Min(free, UiStyle.Scale(this, 932));
+            // Constrain readable content width to 860px + 32px*2 page horizontal padding.
+            int width = Math.Min(free, UiStyle.Scale(this, 924));
             return new Rectangle(area.X + offset + (free - width) / 2, area.Y, width, area.Height);
         }
 
         private RailFrame frame;
         internal Rectangle PreviewBounds { get { return frame == null ? Rectangle.Empty : frame.Target; } }
 
+        private Bitmap pooledBitmap;
         private Bitmap prepared;
         private Control preparedPage;
         private int preparedAt;
         internal void ClearPrepared()
         {
-            if (prepared != null) prepared.Dispose();
+            // Keep pooledBitmap alive for reuse unless disposed by PageHost.Dispose or resized.
             prepared = null;
             preparedPage = null;
         }
 
+        private Bitmap AcquireBitmap(int width, int height)
+        {
+            if (pooledBitmap != null && pooledBitmap.Width == width && pooledBitmap.Height == height)
+                return pooledBitmap;
+            if (pooledBitmap != null) { pooledBitmap.Dispose(); pooledBitmap = null; }
+            pooledBitmap = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+            return pooledBitmap;
+        }
+
         protected override void Dispose(bool disposing)
         {
-            if (disposing) ClearPrepared();
+            if (disposing)
+            {
+                EndPreview();
+                if (pooledBitmap != null) { pooledBitmap.Dispose(); pooledBitmap = null; }
+            }
             base.Dispose(disposing);
         }
 
@@ -55,7 +69,7 @@ namespace SteamDirect
             Bitmap image = null;
             try
             {
-                if (preparedPage == page && prepared.Size == page.Size &&
+                if (preparedPage == page && prepared != null && prepared.Size == page.Size &&
                     unchecked((uint)(Environment.TickCount - preparedAt)) < 350)
                 {
                     image = prepared;
@@ -64,7 +78,7 @@ namespace SteamDirect
                 ClearPrepared();
                 if (image == null)
                 {
-                    image = new Bitmap(page.Width, page.Height, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+                    image = AcquireBitmap(page.Width, page.Height);
                     RenderPage(page, image);
                 }
                 if (prepareOnly)
@@ -72,32 +86,75 @@ namespace SteamDirect
                     prepared = image;
                     preparedPage = page;
                     preparedAt = Environment.TickCount;
-                    image = null;
                     return;
                 }
                 frame = new RailFrame(image) { BackColor = BackColor, Bounds = ClientRectangle, Target = page.Bounds };
-                image = null;
                 Controls.Add(frame);
                 frame.BringToFront();
             }
             catch (ArgumentException) { EndPreview(); }
             catch (ExternalException) { EndPreview(); }
             catch (OutOfMemoryException) { EndPreview(); }
-            finally { if (image != null) image.Dispose(); }
         }
 
         [DllImport("user32.dll")]
         private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr dc, IntPtr flags);
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hwnd);
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetDC(IntPtr hwnd);
+        [DllImport("user32.dll")]
+        private static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+        [DllImport("gdi32.dll")]
+        private static extern bool BitBlt(IntPtr dst, int dx, int dy, int w, int h, IntPtr src, int sx, int sy, uint rop);
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteDC(IntPtr hdc);
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr SelectObject(IntPtr hdc, IntPtr obj);
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr obj);
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateSolidBrush(int colorRef);
+        [DllImport("user32.dll")]
+        private static extern int FillRect(IntPtr hdc, ref NativeRect rect, IntPtr brush);
 
-        // Render straight into the reusable frame without DrawToBitmap's second full-size bitmap.
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeRect { internal int Left, Top, Right, Bottom; }
+
+        // Prefer direct foreground BitBlt (~0.3ms); fall back to WM_PRINT when hidden/offscreen/unfocused.
         private static void RenderPage(Control page, Bitmap image)
         {
             const int Print = 0x0317, Client = 4, Background = 8, Children = 16;
+            const uint SrcCopy = 0x00CC0020;
             using (var graphics = Graphics.FromImage(image))
             {
-                IntPtr dc = graphics.GetHdc();
-                try { SendMessage(page.Handle, Print, dc, new IntPtr(Client | Background | Children)); }
-                finally { graphics.ReleaseHdc(dc); }
+                IntPtr dstDc = graphics.GetHdc();
+                try
+                {
+                    if (!WindowEnvironment.OffscreenTests && page.Visible)
+                    {
+                        var top = page.TopLevelControl;
+                        if (top != null && top.IsHandleCreated && GetForegroundWindow() == top.Handle && !IsIconic(top.Handle))
+                        {
+                            IntPtr srcDc = GetDC(page.Handle);
+                            if (srcDc != IntPtr.Zero)
+                            {
+                                try
+                                {
+                                    if (BitBlt(dstDc, 0, 0, image.Width, image.Height, srcDc, 0, 0, SrcCopy))
+                                        return;
+                                }
+                                finally { ReleaseDC(page.Handle, srcDc); }
+                            }
+                        }
+                    }
+                    SendMessage(page.Handle, Print, dstDc, new IntPtr(Client | Background | Children));
+                }
+                finally { graphics.ReleaseHdc(dstDc); }
             }
         }
         internal void PreviewRail(int offset)
@@ -110,44 +167,98 @@ namespace SteamDirect
             frame.Invalidate(dirty);
         }
 
+        internal void FlushPreview()
+        {
+            if (frame != null && !frame.IsDisposed && frame.IsHandleCreated) frame.Update();
+        }
+
         internal void EndPreview()
         {
             ClearPrepared();
             var old = frame;
             frame = null;
-            if (old != null) old.Dispose();
+            if (old != null)
+            {
+                if (old.Parent == this) Controls.Remove(old);
+                old.Dispose();
+            }
         }
 
         private sealed class RailFrame : Panel
         {
             private readonly Bitmap image;
+            private IntPtr memDc, hBitmap, oldBitmap, bgBrush;
+            private int brushColorArgb;
             internal Rectangle Target;
             internal RailFrame(Bitmap image)
             {
                 this.image = image;
-                DoubleBuffered = true;
-                SetStyle(ControlStyles.Opaque, true);
+                DoubleBuffered = false;
+                SetStyle(ControlStyles.Opaque | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint, true);
+                IntPtr screenDc = GetDC(IntPtr.Zero);
+                try
+                {
+                    memDc = CreateCompatibleDC(screenDc);
+                    if (memDc != IntPtr.Zero)
+                    {
+                        hBitmap = image.GetHbitmap();
+                        if (hBitmap != IntPtr.Zero) oldBitmap = SelectObject(memDc, hBitmap);
+                    }
+                }
+                finally { if (screenDc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, screenDc); }
+            }
+            protected override void OnPaintBackground(PaintEventArgs e) { }
+            private IntPtr EnsureBrush()
+            {
+                int argb = BackColor.ToArgb();
+                if (bgBrush != IntPtr.Zero && brushColorArgb == argb) return bgBrush;
+                if (bgBrush != IntPtr.Zero) { DeleteObject(bgBrush); bgBrush = IntPtr.Zero; }
+                brushColorArgb = argb;
+                bgBrush = CreateSolidBrush(ColorTranslator.ToWin32(BackColor));
+                return bgBrush;
+            }
+            private static void FillNative(IntPtr hdc, int l, int t, int r, int b, IntPtr brush)
+            {
+                if (r <= l || b <= t) return;
+                var rect = new NativeRect { Left = l, Top = t, Right = r, Bottom = b };
+                FillRect(hdc, ref rect, brush);
             }
             protected override void OnPaint(PaintEventArgs e)
             {
-                var g = e.Graphics;
-                g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
-                using (var brush = new SolidBrush(BackColor))
+                if (memDc == IntPtr.Zero || hBitmap == IntPtr.Zero) return;
+                const uint SrcCopy = 0x00CC0020;
+                var req = e.ClipRectangle;
+                if (req.Width <= 0 || req.Height <= 0) req = ClientRectangle;
+                int drawX = Target.X + (Target.Width - image.Width) / 2;
+                var clip = Rectangle.Intersect(req, Rectangle.Intersect(Target, new Rectangle(drawX, Target.Y, image.Width, image.Height)));
+                IntPtr dstDc = e.Graphics.GetHdc();
+                try
                 {
-                    g.FillRectangle(brush, 0, 0, Target.Left, Height);
-                    g.FillRectangle(brush, Target.Right, 0, Width - Target.Right, Height);
+                    IntPtr brush = EnsureBrush();
+                    if (clip.IsEmpty)
+                    {
+                        FillNative(dstDc, req.Left, req.Top, req.Right, req.Bottom, brush);
+                        return;
+                    }
+                    if (clip.Left > req.Left) FillNative(dstDc, req.Left, req.Top, clip.Left, req.Bottom, brush);
+                    if (clip.Right < req.Right) FillNative(dstDc, clip.Right, req.Top, req.Right, req.Bottom, brush);
+                    if (clip.Top > req.Top) FillNative(dstDc, clip.Left, req.Top, clip.Right, clip.Top, brush);
+                    if (clip.Bottom < req.Bottom) FillNative(dstDc, clip.Left, clip.Bottom, clip.Right, req.Bottom, brush);
+                    BitBlt(dstDc, clip.X, clip.Y, clip.Width, clip.Height, memDc, clip.X - drawX, clip.Y - Target.Y, SrcCopy);
                 }
-                if (Target.Size == image.Size) g.DrawImageUnscaled(image, Target.Location);
-                else
-                {
-                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
-                    g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
-                    g.DrawImage(image, Target, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel);
-                }
+                finally { e.Graphics.ReleaseHdc(dstDc); }
             }
             protected override void Dispose(bool disposing)
             {
-                if (disposing) image.Dispose();
+                if (memDc != IntPtr.Zero)
+                {
+                    if (oldBitmap != IntPtr.Zero) { SelectObject(memDc, oldBitmap); oldBitmap = IntPtr.Zero; }
+                    DeleteDC(memDc);
+                    memDc = IntPtr.Zero;
+                }
+                if (hBitmap != IntPtr.Zero) { DeleteObject(hBitmap); hBitmap = IntPtr.Zero; }
+                if (bgBrush != IntPtr.Zero) { DeleteObject(bgBrush); bgBrush = IntPtr.Zero; }
+                // Do not dispose image: PageHost owns the pooled Bitmap.
                 base.Dispose(disposing);
             }
         }

@@ -38,6 +38,13 @@ namespace SteamDirect
             }
         }
 
+        internal void SetChevronExpandedImmediate(bool expanded)
+        {
+            chevronExpanded = expanded;
+            if (chevron != null) chevron.Set(expanded ? 1F : 0F);
+            Invalidate();
+        }
+
         internal UiIcon Icon = UiIcon.None;
         internal float CornerRadius = UiStyle.ControlRadius;
         internal int CaptionInset = UiStyle.Space12;
@@ -194,19 +201,34 @@ namespace SteamDirect
                     ? Motion.Blend(AppTheme.Text(AppTheme.Muted), AppTheme.Text(AppTheme.Accent), selection.Current)
                     : (ShowChevron ? AppTheme.Text(AppTheme.Muted) : textColor);
             var alignment = (TextOnly || ShowChevron) ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter;
-            bool showCaption = !IconOnly || (navigation && box.Width > bounds.Left + 8 * scale);
+            float captionAlpha = navigation ? Math.Max(0F, Math.Min(1F, 1F - SidebarProgress * 2.4F)) : 1F;
+            bool showCaption = navigation
+                ? ((!IconOnly || SidebarProgress < 0.42F) && captionAlpha > 0.02F && box.Width > bounds.Left + 18 * scale)
+                : !IconOnly;
             if (Icon != UiIcon.None)
             {
                 float size = (navigation ? 17F : 16F) * scale;
-                float left = IconOnly && !navigation ? (Width - size) / 2F :
-                    (navigation ? Math.Min(box.Width - size, (40F * scale - size) / 2F) : 12F * scale);
-                if (navigation && IconOnly && !showCaption) left = (box.Width - size) / 2F;
+                float left;
+                if (navigation)
+                {
+                    float expandedLeft = (40F * scale - size) / 2F;
+                    float collapsedLeft = Math.Max(0F, (box.Width - size) / 2F);
+                    float t = Math.Max(0F, Math.Min(1F, SidebarProgress));
+                    left = expandedLeft + (collapsedLeft - expandedLeft) * t;
+                }
+                else
+                {
+                    left = IconOnly ? (Width - size) / 2F : 12F * scale;
+                }
                 UiStyle.DrawIcon(e.Graphics, Icon, new RectangleF(left, (Height - size) / 2F, size, size), iconColor, SidebarProgress);
                 alignment = TextFormatFlags.Left;
             }
             if (showCaption)
-                TextRenderer.DrawText(e.Graphics, Text, Font, bounds, textColor,
+            {
+                Color drawTextColor = navigation ? Motion.Blend(fill, textColor, captionAlpha) : textColor;
+                TextRenderer.DrawText(e.Graphics, Text, Font, bounds, drawTextColor,
                     alignment | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | CaptionFlags);
+            }
             if (ShowChevron)
             {
                 float chevSize = 14F * scale;

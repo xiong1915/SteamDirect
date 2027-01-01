@@ -13,6 +13,8 @@ namespace SteamDirect
         private static readonly List<Value> active = new List<Value>();
         private static readonly System.Threading.Timer timer = new System.Threading.Timer(QueueFrame);
         private static readonly List<Value> frame = new List<Value>();
+        private static readonly List<Control> dirtyControls = new List<Control>();
+        private static readonly HashSet<Control> dirtySet = new HashSet<Control>();
         private static FrameWindow frameWindow;
         private static int posted;
         private static System.Threading.EventWaitHandle frameSignal;
@@ -42,6 +44,38 @@ namespace SteamDirect
         [DllImport("kernel32.dll")]
         private static extern bool CancelWaitableTimer(Microsoft.Win32.SafeHandles.SafeWaitHandle timer);
         private static bool ticking, shuttingDown;
+        private static bool useVsync = true;
+        private static System.Threading.Thread vsyncThread;
+        private static readonly System.Threading.ManualResetEventSlim vsyncWake = new System.Threading.ManualResetEventSlim(false);
+        [DllImport("dwmapi.dll")] private static extern int DwmFlush();
+
+        private static void EnsureVsyncThread()
+        {
+            if (vsyncThread != null) return;
+            vsyncThread = new System.Threading.Thread(() =>
+            {
+                while (!shuttingDown)
+                {
+                    vsyncWake.Wait();
+                    if (shuttingDown) break;
+                    if (!ticking || !useVsync) continue;
+                    int hr = DwmFlush();
+                    if (hr != 0)
+                    {
+                        useVsync = false;
+                        if (ticking && !shuttingDown) QueueFrame(null);
+                        continue;
+                    }
+                    if (!shuttingDown && ticking) QueueFrame(null);
+                }
+            })
+            {
+                IsBackground = true,
+                Priority = System.Threading.ThreadPriority.AboveNormal,
+                Name = "SteamDirect.Vsync"
+            };
+            vsyncThread.Start();
+        }
 
         // A posted message carries no delegate, argument array or ExecutionContext per frame.
         // All sampling, invalidation and destruction still run on the owning UI thread.
@@ -99,6 +133,12 @@ namespace SteamDirect
             if (frameWindow == null) frameWindow = new FrameWindow();
             nextFrame = Stopwatch.GetTimestamp();
             ticking = true;
+            if (!WindowEnvironment.OffscreenTests && useVsync)
+            {
+                EnsureVsyncThread();
+                vsyncWake.Set();
+                return;
+            }
             if (frameSignal == null)
             {
                 var handle = CreateWaitableTimerEx(IntPtr.Zero, null, 2, 0x00100002);
@@ -140,13 +180,24 @@ namespace SteamDirect
                 bool allowed = Allowed;
                 frame.AddRange(active);
                 foreach (var value in frame) value.Step(now, allowed);
+                if (!WindowEnvironment.OffscreenTests && dirtyControls.Count > 0)
+                {
+                    for (int i = 0; i < dirtyControls.Count; i++)
+                    {
+                        var control = dirtyControls[i];
+                        if (!control.IsDisposed && control.Visible && control.IsHandleCreated)
+                            control.Update();
+                    }
+                }
             }
             finally
             {
+                dirtyControls.Clear();
+                dirtySet.Clear();
                 frame.Clear();
                 System.Threading.Interlocked.Exchange(ref posted, 0);
                 StopIfIdle();
-                if (ticking) ScheduleFrame();
+                if (ticking && (WindowEnvironment.OffscreenTests || !useVsync)) ScheduleFrame();
             }
         }
 
@@ -155,6 +206,7 @@ namespace SteamDirect
             if (!ticking || active.Count != 0) return;
             ticking = false;
             animationWindow = IntPtr.Zero;
+            vsyncWake.Reset();
             if (frameWait != null) CancelWaitableTimer(frameSignal.SafeWaitHandle);
             timer.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
         }
@@ -201,6 +253,7 @@ namespace SteamDirect
             Application.ApplicationExit += (sender, args) =>
             {
                 shuttingDown = true;
+                vsyncWake.Set();
                 FinishAll();
                 timer.Dispose();
                 if (frameWait != null) frameWait.Unregister(null);
@@ -292,7 +345,7 @@ namespace SteamDirect
                 from = current;
                 glide = finiteGlide;
                 duration = glide ? Math.Max(1, (int)Math.Round(milliseconds * Math.Abs(target - from))) : milliseconds;
-                springFrequency = spring ? 7200.0 / milliseconds : 0;
+                springFrequency = spring ? 5400.0 / milliseconds : 0;
                 initialVelocity = spring ? velocity : 0;
                 started = now;
                 Schedule();
@@ -371,9 +424,8 @@ namespace SteamDirect
                 double remaining = Math.Max(0, 1 - seconds * 1000 / duration);
                 if (glide)
                 {
-                    double t = 1 - remaining;
-                    double eased = t * (.25 + .75 * t * (3 - 2 * t));
-                    velocity = (target - from) * 1000.0 / duration * (.25 + 4.5 * t * remaining);
+                    double eased = 1.0 - remaining * remaining * remaining;
+                    velocity = (target - from) * 3000.0 / duration * remaining * remaining;
                     return from + (target - from) * (float)eased;
                 }
                 velocity = (target - from) * 3000.0 / duration * remaining * remaining;
@@ -383,7 +435,13 @@ namespace SteamDirect
             private void Changed()
             {
                 if (owner.IsDisposed) return;
-                if (changed != null) changed(); else owner.Invalidate();
+                if (changed != null) changed();
+                else
+                {
+                    owner.Invalidate();
+                    if (!WindowEnvironment.OffscreenTests && !(owner is Form) && owner.Visible && owner.IsHandleCreated && dirtySet.Add(owner))
+                        dirtyControls.Add(owner);
+                }
             }
             private void Visibility(object sender, EventArgs args)
             {

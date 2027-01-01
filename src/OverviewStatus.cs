@@ -16,6 +16,8 @@ namespace SteamDirect
         private readonly string[] lastSnapshot = new string[3];
         private readonly FluentTooltip hints = new FluentTooltip();
         private bool reading;
+        private int lastRefreshTick;
+        private bool hasRefreshed;
 
         private sealed class StatusDot : Control
         {
@@ -39,13 +41,16 @@ namespace SteamDirect
             }
             protected override void OnPaint(PaintEventArgs e)
             {
-                e.Graphics.Clear(UiStyle.ParentSurface(this));
+                Color bg = UiStyle.ParentSurface(this);
+                e.Graphics.Clear(bg);
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                int size = UiStyle.Scale(this, 8);
-                float x = (Width - size) / 2F;
-                float y = (Height - size) / 2F;
+                int halo = UiStyle.Scale(this, 13);
+                int size = UiStyle.Scale(this, 7);
+                Color haloColor = AppTheme.BlendColor(bg, color, AppTheme.IsDark ? .26 : .18);
+                using (var haloBrush = new SolidBrush(haloColor))
+                    e.Graphics.FillEllipse(haloBrush, (Width - halo) / 2F, (Height - halo) / 2F, halo, halo);
                 using (var brush = new SolidBrush(color))
-                    e.Graphics.FillEllipse(brush, x, y, size, size);
+                    e.Graphics.FillEllipse(brush, (Width - size) / 2F, (Height - size) / 2F, size, size);
             }
         }
 
@@ -66,7 +71,7 @@ namespace SteamDirect
                 int index = i;
                 ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F / values.Length));
                 var card = UiStyle.Card(true);
-                card.Padding = new Padding(UiStyle.Space16, UiStyle.Space12 + 2, UiStyle.Space16, UiStyle.Space12 + 2);
+                card.Padding = new Padding(UiStyle.Space16, UiStyle.Space12, UiStyle.Space16, UiStyle.Space12);
                 card.Margin = new Padding(0, 0, i == values.Length - 1 ? 0 : UiStyle.Space12, 0);
                 card.EnableHoverLift = true;
                 cards[i] = card;
@@ -74,7 +79,7 @@ namespace SteamDirect
                 var grid = UiStyle.Grid(3, 2);
                 grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiStyle.Space24));
                 grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-                grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiStyle.Space16));
+                grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, UiStyle.Space20));
                 grid.RowStyles.Add(new RowStyle(SizeType.Absolute, UiStyle.Space20));
                 grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
@@ -103,7 +108,7 @@ namespace SteamDirect
                     Text = "未检查",
                     Dock = DockStyle.Fill,
                     Margin = new Padding(0, UiStyle.Space4, 0, 0),
-                    Font = UiStyle.Subtitle,
+                    Font = UiStyle.SectionTitle,
                     ForeColor = AppTheme.Ink,
                     TextAlign = ContentAlignment.MiddleLeft,
                     AutoEllipsis = true,
@@ -124,10 +129,14 @@ namespace SteamDirect
             }
         }
 
-        internal async void RequestRefresh(bool allowHidden = false)
+        internal async void RequestRefresh(bool allowHidden = false, bool force = false)
         {
             if (reading || WindowEnvironment.OffscreenTests || (!allowHidden && (!Visible || !IsHandleCreated))) return;
+            int now = Environment.TickCount;
+            if (!force && hasRefreshed && unchecked((uint)(now - lastRefreshTick)) < 1500) return;
             reading = true;
+            hasRefreshed = true;
+            lastRefreshTick = now;
             try
             {
                 var snapshot = await Task.Run(() => new[]
@@ -151,10 +160,11 @@ namespace SteamDirect
                         if (string.Equals(lastSnapshot[i], text, StringComparison.Ordinal)) continue;
                         lastSnapshot[i] = text;
                         values[i].Text = text;
-                        Color semantic = text == "代理已配置" || text == "已启用自动检测" || text == "无可用接口"
-                            ? AppTheme.Warning : text == "运行中" || text == "可用" ? AppTheme.Success : AppTheme.Ink;
-                        AppTheme.SetForeground(values[i], semantic);
-                        dots[i].DotColor = AppTheme.Text(semantic == AppTheme.Ink ? AppTheme.Subtle : semantic);
+                        bool warn = text == "代理已配置" || text == "已启用自动检测" || text == "无可用接口";
+                        bool ok = text == "运行中" || text == "可用";
+                        Color dotSemantic = warn ? AppTheme.Warning : ok ? AppTheme.Success : AppTheme.Subtle;
+                        AppTheme.SetForeground(values[i], warn ? AppTheme.Warning : AppTheme.Ink);
+                        dots[i].DotColor = AppTheme.Text(dotSemantic);
                         hints.SetToolTip(values[i], text);
                     }
                 }));

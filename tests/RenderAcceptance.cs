@@ -275,7 +275,7 @@ namespace SteamDirect
                                 Need(run.Height >= UiStyle.Scale(run, 32), "Main action collapsed: button=" + run.Bounds + " parent=" + run.Parent.Bounds + " page DPI=" + dpi);
                                 var log = (TextBox)Field(main, "logBox");
                                 var timeline = (Control)Field(main, "timeline");
-                                Need(!log.Visible && !timeline.Visible, "Secondary overview sections should start hidden");
+                                Need(!log.Visible && timeline.Visible && timeline.Height >= UiStyle.Scale(timeline, 120), "Overview flow should start expanded and log hidden");
                                 var toggle = (Button)Field(main, "logToggle");
                                 toggle.PerformClick();
                                 Need(log.Visible && log.Height >= UiStyle.Scale(log, 80), "Expanded overview log collapsed");

@@ -9,6 +9,7 @@ namespace SteamDirect
     {
         private readonly Motion.Value position;
         private readonly Motion.Value hover;
+        private bool suppressMotion;
         internal ToggleSwitch()
         {
             position = new Motion.Value(this, Checked ? 1F : 0F, InvalidateTrack);
@@ -18,10 +19,23 @@ namespace SteamDirect
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         }
 
+        internal void SetCheckedImmediate(bool value)
+        {
+            suppressMotion = true;
+            try
+            {
+                Checked = value;
+                if (position != null) position.Set(value ? 1F : 0F);
+            }
+            finally { suppressMotion = false; }
+        }
+
         protected override void OnCheckedChanged(EventArgs e)
         {
             base.OnCheckedChanged(e);
-            if (position != null) position.SpringTo(Checked ? 1F : 0F, 190);
+            if (position == null) return;
+            if (suppressMotion) position.Set(Checked ? 1F : 0F);
+            else position.SpringTo(Checked ? 1F : 0F, 220);
         }
         protected override void OnMouseEnter(EventArgs e) { hover.SpringTo(1F, UiStyle.ButtonMotion); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hover.SpringTo(0F, UiStyle.ButtonMotion); base.OnMouseLeave(e); }

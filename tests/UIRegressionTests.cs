@@ -208,6 +208,20 @@ namespace SteamDirect {
     bar.SetContentHover(true);
    }
    Check(Motion.ActiveCount == 0, "Disposing DarkScrollBar releases its motion subscriptions.");
+   using (var toggle = new ToggleSwitch())
+   {
+       toggle.SetCheckedImmediate(true);
+       Check(toggle.Checked && Motion.ActiveCount == 0, "ToggleSwitch.SetCheckedImmediate must not schedule motion.");
+       toggle.SetCheckedImmediate(false);
+       Check(!toggle.Checked && Motion.ActiveCount == 0, "ToggleSwitch.SetCheckedImmediate(false) must leave zero active motion.");
+   }
+   using (var navProbe = new RoundedButton { Icon = UiIcon.Settings, IconOnly = true, SidebarProgress = 1F, Text = "设置", Size = new Size(44, 34) })
+   {
+       using (var bmp = new Bitmap(44, 34))
+           navProbe.DrawToBitmap(bmp, new Rectangle(0, 0, 44, 34));
+       Check(navProbe.SidebarProgress == 1F && navProbe.IconOnly, "Collapsed navigation button retains clean state.");
+   }
+   Check(Motion.ActiveCount == 0, "Disposing collapsed RoundedButton releases its motion subscriptions.");
    Button disclosureProbe;
    using (var row = UiStyle.CreateDisclosure("测试折叠", UiIcon.Steps, out disclosureProbe))
    {

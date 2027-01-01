@@ -313,11 +313,62 @@ namespace SteamDirect
             originals.GetValue(control, c => new Original(c));
             foreach (Control child in control.Controls) Capture(child);
         }
-        private static void Paint(Control control)
+        private sealed class NativeThemeState { internal bool Applied, Dark; }
+        private static readonly ConditionalWeakTable<Control, NativeThemeState> nativeThemes =
+            new ConditionalWeakTable<Control, NativeThemeState>();
+        private static readonly ConditionalWeakTable<Form, NativeThemeState> titleThemes =
+            new ConditionalWeakTable<Form, NativeThemeState>();
+
+        private static bool ResolveSolidLabelSurface(Control label, out Color color)
+        {
+            color = Color.Transparent;
+            for (Control parent = label.Parent; parent != null; parent = parent.Parent)
+            {
+                var rp = parent as RoundedPanel;
+                if (rp != null)
+                {
+                    if (rp.EnableHoverLift) return false;
+                    var pOrig = originals.GetValue(parent, c => new Original(c));
+                    if (pOrig.Back.A == 255) { color = Background(pOrig.Back); return true; }
+                    return false;
+                }
+                if (parent is SidebarPanel) { color = Background(Rail); return true; }
+                var tlp = parent as TableLayoutPanel;
+                if (tlp != null)
+                {
+                    var pOrig = originals.GetValue(parent, c => new Original(c));
+                    if (pOrig.Back.A == 255 && (pOrig.Back.ToArgb() == Page.ToArgb() || pOrig.Back.ToArgb() == Rail.ToArgb()))
+                    {
+                        color = Background(pOrig.Back);
+                        return true;
+                    }
+                    continue;
+                }
+                if (parent is FlowLayoutPanel) continue;
+                var orig = originals.GetValue(parent, c => new Original(c));
+                if (orig.Back.A == 255 && !parent.IsDisposed)
+                {
+                    color = Background(orig.Back);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static void Paint(Control control, bool skipInvalidate)
         {
             var original = originals.GetValue(control, c => new Original(c));
-            bool transparent = control is Label || control is PictureBox || control is TableLayoutPanel || control is FlowLayoutPanel;
-            control.BackColor = transparent ? Color.Transparent : Background(original.Back);
+            if (control is Label)
+            {
+                Color solidSurface;
+                control.BackColor = ResolveSolidLabelSurface(control, out solidSurface) ? solidSurface : Color.Transparent;
+            }
+            else
+            {
+                bool transparent = control is PictureBox || control is FlowLayoutPanel ||
+                    (control is TableLayoutPanel && original.Back.ToArgb() != Page.ToArgb() && original.Back.ToArgb() != Rail.ToArgb());
+                control.BackColor = transparent ? Color.Transparent : Background(original.Back);
+            }
             control.ForeColor = Text(original.Fore);
             var scroller = control as ScrollableControl;
             if (control is ListView || control is TextBoxBase || control is ComboBox ||
@@ -370,13 +421,17 @@ namespace SteamDirect
             }
             if (control is DarkNumericUpDown)
                 control.Invalidate(true);
-            foreach (Control child in control.Controls) Paint(child);
-            control.Invalidate();
+            foreach (Control child in control.Controls) Paint(child, skipInvalidate);
+            if (!skipInvalidate) control.Invalidate();
         }
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] private static extern int SetWindowTheme(IntPtr window, string app, string id);
         private static void NativeThemeCreated(object sender, EventArgs args) { ApplyNativeTheme((Control)sender); }
         private static void ApplyNativeTheme(Control control)
         {
+            var state = nativeThemes.GetValue(control, c => new NativeThemeState());
+            if (state.Applied && state.Dark == IsDark) return;
+            state.Applied = true;
+            state.Dark = IsDark;
             try
             {
                 SetWindowTheme(control.Handle, IsDark ? "DarkMode_Explorer" : "Explorer", null);
@@ -403,14 +458,14 @@ namespace SteamDirect
                 using (new RedrawBatch(control))
                 {
                     control.SuspendLayout();
-                    try { Capture(control); Paint(control); }
+                    try { Capture(control); Paint(control, true); }
                     finally { control.ResumeLayout(false); }
                 }
             }
             else
             {
                 Capture(control);
-                Paint(control);
+                Paint(control, false);
             }
             var window = control as Form;
             if (window != null)
@@ -423,6 +478,10 @@ namespace SteamDirect
         private static void OnHandleCreated(object sender, EventArgs args) { SetTitle((Form)sender); }
         private static void SetTitle(Form window)
         {
+            var state = titleThemes.GetValue(window, w => new NativeThemeState());
+            if (state.Applied && state.Dark == IsDark) return;
+            state.Applied = true;
+            state.Dark = IsDark;
             int value = IsDark ? 1 : 0;
             try
             {
