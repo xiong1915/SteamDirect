@@ -20,7 +20,10 @@ namespace SteamDirect
         private const uint CloseMessage = 0x0010;
         private const uint InspectAccess = 0x101000; // SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
         private const uint TerminateAccess = 0x0001;
-        private const int InvalidParameter = 87;
+        private const int ErrorAccessDenied = 5;
+        private const int ErrorGenFailure = 31;
+        private const int ErrorInvalidParameter = 87;
+        private const int ErrorPartialCopy = 299;
 
         private static readonly string[] DisplayOrder = { "Antigravity", "Codex", "ChatGPT", "Muse", "YouTube" };
 
@@ -82,6 +85,7 @@ namespace SteamDirect
 
         private delegate bool WindowCallback(IntPtr window, IntPtr state);
         [DllImport("user32.dll", SetLastError = true)] private static extern bool EnumWindows(WindowCallback callback, IntPtr state);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
         [DllImport("user32.dll", SetLastError = true)] private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
         [DllImport("shell32.dll")] private static extern int SHGetPropertyStoreForWindow(IntPtr window, ref Guid interfaceId, [MarshalAs(UnmanagedType.Interface)] out PropertyStore store);
@@ -120,6 +124,12 @@ namespace SteamDirect
         {
             if (string.IsNullOrWhiteSpace(path)) return false;
             return PrimaryExecutableNames.Contains(Path.GetFileName(path));
+        }
+
+        internal static bool IsTransientProcessError(int nativeError)
+        {
+            return nativeError == ErrorAccessDenied || nativeError == ErrorPartialCopy ||
+                nativeError == ErrorGenFailure || nativeError == ErrorInvalidParameter;
         }
 
         internal static string Identify(string path, string appId, string localApps, string programFiles)
@@ -197,7 +207,7 @@ namespace SteamDirect
             finally { Marshal.ReleaseComObject(store); }
         }
 
-        private static List<AppWindow> FindWindows()
+        private static List<AppWindow> FindChromeAppWindows()
         {
             var windows = new List<AppWindow>();
             string localApps = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -212,9 +222,7 @@ namespace SteamDirect
                 try
                 {
                     using (var process = Process.GetProcessById((int)pid))
-                    {
                         name = process.ProcessName;
-                    }
                 }
                 catch (ArgumentException) { return true; }
                 catch (InvalidOperationException) { return true; }
@@ -241,7 +249,8 @@ namespace SteamDirect
             return windows;
         }
 
-        private static List<AppWindow> FindAppWindows(List<AppProcess> processes, HashSet<string> allowedApps)
+        // Only send WM_CLOSE to visible top-level windows to avoid spamming hidden helper/message windows.
+        private static List<AppWindow> FindVisibleAppWindows(List<AppProcess> processes, HashSet<string> allowedApps)
         {
             var byPid = new Dictionary<uint, AppProcess>();
             foreach (var process in processes)
@@ -253,19 +262,30 @@ namespace SteamDirect
             if (byPid.Count == 0) return windows;
             if (!EnumWindows((window, state) =>
             {
+                if (!IsWindowVisible(window)) return true;
                 uint pid;
                 if (GetWindowThreadProcessId(window, out pid) == 0) return true;
                 AppProcess target;
                 if (byPid.TryGetValue(pid, out target))
-                {
                     windows.Add(new AppWindow { Handle = window, ProcessId = pid, Name = target.Name, Path = target.Path, Started = target.Started });
-                }
                 return true;
             }, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error(), "无法枚举需要关闭的桌面应用窗口。");
             return windows;
         }
 
-        private static List<AppProcess> FindProcesses()
+        private static bool ProcessAlreadyExited(int pid)
+        {
+            try
+            {
+                using (var process = Process.GetProcessById(pid))
+                    return process.HasExited;
+            }
+            catch (ArgumentException) { return true; }
+            catch (InvalidOperationException) { return true; }
+            catch (Win32Exception) { return false; }
+        }
+
+        private static List<AppProcess> FindProcesses(bool propagateTransientAsWin32 = false)
         {
             var result = new List<AppProcess>();
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -298,8 +318,11 @@ namespace SteamDirect
                     catch (ArgumentException) { continue; }
                     catch (Win32Exception ex)
                     {
-                        if (dedicated) throw new InvalidOperationException("无法检查 " + name + " 后台进程，已停止直连流程。", ex);
-                        continue;
+                        if (!dedicated) continue;
+                        if (ProcessAlreadyExited(pid)) continue;
+                        if (propagateTransientAsWin32 && IsTransientProcessError(ex.NativeErrorCode))
+                            throw new Win32Exception(ex.NativeErrorCode, "进程 " + name + " (PID " + pid + ") 暂无法检查（可能正在退出，错误码 " + ex.NativeErrorCode + "）。");
+                        throw new InvalidOperationException("无法检查 " + name + " 后台进程（PID " + pid + "，错误码 " + ex.NativeErrorCode + "），已停止直连流程。", ex);
                     }
 
                     if (info == null) continue;
@@ -313,7 +336,7 @@ namespace SteamDirect
                     }
                     else if (dedicated)
                     {
-                        throw new InvalidOperationException("发现身份未能确认的 " + name + " 进程，已停止直连流程。");
+                        throw new InvalidOperationException("发现身份未能确认的 " + name + " 进程（PID " + pid + "），已停止直连流程。");
                     }
                 }
             }
@@ -332,11 +355,26 @@ namespace SteamDirect
             return result;
         }
 
+        private static List<AppProcess> FindProcessesResilient()
+        {
+            Win32Exception lastError = null;
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                try { return FindProcesses(true); }
+                catch (Win32Exception ex)
+                {
+                    lastError = ex;
+                    if (attempt < 3) Thread.Sleep(150);
+                }
+            }
+            throw new InvalidOperationException("无法检查需代理软件后台进程：" + lastError.Message, lastError);
+        }
+
         internal static DetectionResult DetectRunning()
         {
             var result = new DetectionResult();
-            result.Processes.AddRange(FindProcesses());
-            result.Windows.AddRange(FindWindows());
+            result.Processes.AddRange(FindProcessesResilient());
+            result.Windows.AddRange(FindChromeAppWindows());
 
             var processCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             var windowCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -476,7 +514,7 @@ namespace SteamDirect
                 if (handle.IsInvalid)
                 {
                     int error = Marshal.GetLastWin32Error();
-                    if (error == InvalidParameter) return null;
+                    if (error == ErrorInvalidParameter) return null;
                     throw new Win32Exception(error);
                 }
                 var info = ReadIdentity(id, handle);
@@ -500,25 +538,63 @@ namespace SteamDirect
                 if (!TerminateProcess(handle, 0))
                 {
                     int error = Marshal.GetLastWin32Error();
-                    if (WaitForSingleObject(handle, 0) != 0) throw new Win32Exception(error, "无法终止已核实的后台进程。");
+                    // Dying child processes can return ERROR_ACCESS_DENIED while finishing kernel teardown.
+                    if (WaitForSingleObject(handle, 500) == 0) return;
+                    string label = string.IsNullOrEmpty(target.Name) ? ("PID " + target.Id) : (DisplayName(target.Name) + " (PID " + target.Id + ")");
+                    throw new Win32Exception(error, "无法终止已核实的后台进程 " + label + "（错误码 " + error + "）。");
                 }
+                WaitForSingleObject(handle, 250);
             });
         }
 
+        // Retries transient Win32 teardown errors across the bounded window instead of aborting on the first dying child process.
         internal static void FinishProcesses(Func<List<AppProcess>> find,
             Action<int> wait, Func<long> elapsed, Action<string> log, Action<AppProcess> force)
         {
+            Win32Exception lastTransientError = null;
             while (true)
             {
-                var remaining = find();
-                if (remaining.Count == 0) { log("已确认指定独立应用没有后台进程残留。"); return; }
+                List<AppProcess> remaining;
+                try
+                {
+                    remaining = find();
+                    lastTransientError = null;
+                }
+                catch (Win32Exception ex)
+                {
+                    lastTransientError = ex;
+                    if (elapsed() >= 8000)
+                        throw new InvalidOperationException("后台进程状态核验超时：" + ex.Message + "。已停止流程，不会启动 Steam。", ex);
+                    wait(250);
+                    continue;
+                }
+
+                if (remaining.Count == 0)
+                {
+                    log("已确认指定独立应用没有后台进程残留。");
+                    return;
+                }
                 if (elapsed() >= 8000)
                 {
-                    var names = new HashSet<string>();
-                    foreach (var process in remaining) names.Add(DisplayName(process.Name));
-                    throw new InvalidOperationException("仍在运行：" + string.Join("、", names) + "。已停止流程，不会启动 Steam。");
+                    var items = new List<string>();
+                    foreach (var process in remaining)
+                        items.Add(DisplayName(process.Name) + "(PID " + process.Id + ")");
+                    string extra = lastTransientError == null ? "" : ("（最后错误：" + lastTransientError.Message + "）");
+                    throw new InvalidOperationException("仍在运行：" + string.Join("、", items) + extra + "。已停止流程，不会启动 Steam。", lastTransientError);
                 }
-                foreach (var process in remaining.ToArray()) force(process);
+                foreach (var process in remaining.ToArray())
+                {
+                    try
+                    {
+                        force(process);
+                    }
+                    catch (Win32Exception ex)
+                    {
+                        lastTransientError = ex;
+                        if (!IsTransientProcessError(ex.NativeErrorCode) && elapsed() >= 8000)
+                            throw new InvalidOperationException(ex.Message, ex);
+                    }
+                }
                 wait(250);
             }
         }
@@ -535,9 +611,9 @@ namespace SteamDirect
                 throw new InvalidOperationException("检测到未在确认列表中的需代理软件：" + string.Join("、", unexpected) + "。已停止直连流程，请重新点击直连确认。");
         }
 
-        private static List<AppProcess> FindApprovedProcesses(HashSet<string> approvedApps)
+        private static List<AppProcess> FindApprovedProcesses(HashSet<string> approvedApps, bool propagateTransient)
         {
-            var processes = FindProcesses();
+            var processes = FindProcesses(propagateTransient);
             var unexpected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var process in processes)
             {
@@ -570,8 +646,9 @@ namespace SteamDirect
             string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             string programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
 
-            // Stage 1: Request graceful close for approved desktop apps, then clean remaining processes.
-            var desktopWindows = FindAppWindows(detection.Processes, approvedApps);
+            // Stage 1: Request graceful close for visible desktop app windows, then finish remaining processes.
+            var desktopWindows = FindVisibleAppWindows(detection.Processes, approvedApps);
+            var notifiedCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (var window in desktopWindows)
             {
                 uint pid;
@@ -582,30 +659,53 @@ namespace SteamDirect
                     if (current == null || !SameIdentity((int)window.ProcessId, window.Started, window.Path, current.Id, current.Started, current.Path)) continue;
                     if (!FilePathSafety.NoReparseAncestors(current.Path)) continue;
                     if (PostMessage(window.Handle, CloseMessage, IntPtr.Zero, IntPtr.Zero))
-                        log("已请求正常关闭 " + DisplayName(window.Name) + " 窗口。");
+                    {
+                        int c;
+                        notifiedCounts.TryGetValue(window.Name, out c);
+                        notifiedCounts[window.Name] = c + 1;
+                    }
                 }
                 catch (ArgumentException) { }
                 catch (Win32Exception) { }
             }
-            if (desktopWindows.Count > 0)
+            if (notifiedCounts.Count > 0)
             {
+                var summary = new List<string>();
+                foreach (var kv in notifiedCounts)
+                    summary.Add(DisplayName(kv.Key) + "（" + kv.Value + " 个窗口）");
+                log("已请求正常关闭桌面窗口：" + string.Join("、", summary) + "。");
+
                 var gracefulWatch = Stopwatch.StartNew();
                 while (gracefulWatch.ElapsedMilliseconds < 1500)
                 {
-                    if (FindApprovedProcesses(approvedApps).Count == 0) break;
+                    try
+                    {
+                        if (FindApprovedProcesses(approvedApps, true).Count == 0) break;
+                    }
+                    catch (Win32Exception) { }
                     Thread.Sleep(150);
                 }
             }
 
+            var killedCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             var processWatch = Stopwatch.StartNew();
-            FinishProcesses(() => FindApprovedProcesses(approvedApps), Thread.Sleep, () => processWatch.ElapsedMilliseconds, log, target =>
+            FinishProcesses(() => FindApprovedProcesses(approvedApps, true), Thread.Sleep, () => processWatch.ElapsedMilliseconds, log, target =>
             {
                 KillVerified(target, path => string.Equals(Identify(path, null, localApps, programFiles, programFilesX86), target.Name, StringComparison.OrdinalIgnoreCase));
-                log("已结束 " + DisplayName(target.Name) + " 进程（PID " + target.Id + "）。");
+                int c;
+                killedCounts.TryGetValue(target.Name, out c);
+                killedCounts[target.Name] = c + 1;
             });
+            if (killedCounts.Count > 0)
+            {
+                var summary = new List<string>();
+                foreach (var kv in killedCounts)
+                    summary.Add(DisplayName(kv.Key) + "（" + kv.Value + " 个进程）");
+                log("已结束后台进程：" + string.Join("、", summary) + "。");
+            }
 
             // Stage 2: Request graceful close for approved Chrome PWA windows (never terminate chrome.exe).
-            var targets = FindWindows();
+            var targets = FindChromeAppWindows();
             foreach (var target in targets)
             {
                 if (!approvedApps.Contains(target.Name))
@@ -637,7 +737,7 @@ namespace SteamDirect
                 var watch = Stopwatch.StartNew();
                 while (true)
                 {
-                    var remaining = FindWindows();
+                    var remaining = FindChromeAppWindows();
                     if (remaining.Count == 0) { log("指定应用窗口已关闭。"); break; }
                     if (watch.ElapsedMilliseconds >= 5000)
                     {
@@ -650,7 +750,7 @@ namespace SteamDirect
             }
 
             // Stage 3: Delay briefly and re-verify no background process respawned.
-            Thread.Sleep(300);
+            Thread.Sleep(350);
             CheckStopped();
             log("已复查确认所选需代理软件及后台进程无残留。");
         }

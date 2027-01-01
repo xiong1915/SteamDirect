@@ -26,6 +26,76 @@ namespace SteamDirect
             var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { @"C:\Apps\FlClash" };
             Assert(!FlClashShutdown.IsAllowed("FlClash", @"C:\Apps\FlClash2\FlClash.exe", folders), "Reject sibling prefix.");
             Assert(!FlClashShutdown.IsAllowed("Other", @"C:\Apps\FlClash\Other.exe", folders), "Reject unrelated process.");
+            Assert(FlClashShutdown.IsAllowed("FlClashHelperService", @"C:\Apps\FlClash\FlClashHelperService.exe", folders), "Allow trusted FlClashHelperService.");
+            Assert(!FlClashShutdown.IsAllowed("FlClashHelperService", @"C:\Apps\FlClash2\FlClashHelperService.exe", folders), "Reject sibling FlClashHelperService.");
+            Assert(string.Equals(FlClashShutdown.ExtractExecutableFromImagePath(@"D:\FlClash\FlClashHelperService.exe --owner-sid S-1-5-21"), @"D:\FlClash\FlClashHelperService.exe", StringComparison.OrdinalIgnoreCase), "Extract unquoted service ImagePath.");
+            Assert(string.Equals(FlClashShutdown.ExtractExecutableFromImagePath("\"D:\\FlClash\\FlClashHelperService.exe\" --flag"), @"D:\FlClash\FlClashHelperService.exe", StringComparison.OrdinalIgnoreCase), "Extract quoted service ImagePath.");
+
+            // Test transient Win32 teardown error retries inside FinishProcesses (fixes 2026-12-30 & 2027-01-01 hangs).
+            elapsed = 0; int findCalls = 0, forceCalls = 0;
+            var dyingList = new List<ProxyAppShutdown.AppProcess> { new ProxyAppShutdown.AppProcess { Id = 123, Name = "Antigravity", Path = @"C:\known\Antigravity.exe", Started = 1 } };
+            ProxyAppShutdown.FinishProcesses(
+                () => { findCalls++; if (findCalls == 2) throw new System.ComponentModel.Win32Exception(5, "Access denied during teardown"); return dyingList; },
+                ms => elapsed += ms, () => elapsed, s => { },
+                proc => { forceCalls++; if (forceCalls == 1) throw new System.ComponentModel.Win32Exception(5, "Access denied"); dyingList.Clear(); });
+            Assert(findCalls >= 3 && forceCalls == 2 && dyingList.Count == 0, "Transient Win32Exception(5) in find() and force() must retry and succeed.");
+
+            elapsed = 0;
+            bool persistentFailed = false;
+            try
+            {
+                ProxyAppShutdown.FinishProcesses(
+                    () => { throw new System.ComponentModel.Win32Exception(5, "Persistent access denied"); },
+                    ms => elapsed += ms, () => elapsed, s => { }, proc => { });
+            }
+            catch (InvalidOperationException) { persistentFailed = true; }
+            Assert(persistentFailed && elapsed >= 8000, "Persistent transient error must still fail closed after timeout.");
+
+            elapsed = 0; int idMismatchAttempts = 0;
+            bool identityFailedFast = false;
+            try
+            {
+                ProxyAppShutdown.FinishProcesses(
+                    () => new List<ProxyAppShutdown.AppProcess> { new ProxyAppShutdown.AppProcess { Id = 456, Name = "Codex", Path = @"C:\known\Codex.exe", Started = 1 } },
+                    ms => elapsed += ms, () => elapsed, s => { },
+                    proc => { idMismatchAttempts++; throw new InvalidOperationException("identity changed"); });
+            }
+            catch (InvalidOperationException) { identityFailedFast = true; }
+            Assert(identityFailedFast && idMismatchAttempts == 1 && elapsed == 0, "InvalidOperationException must abort immediately without retrying.");
+
+            // Test FlClashHelperService stop orchestration across all 4 scenarios.
+            var svcLogs = new List<string>();
+            bool directCalled = false, elevatedCalled = false;
+            FlClashShutdown.StopHelperServiceCore(() => null, () => { directCalled = true; }, () => { elevatedCalled = true; return true; }, ms => { }, () => 0, svcLogs.Add);
+            Assert(!directCalled && !elevatedCalled, "Missing helper service must return cleanly.");
+
+            int svcState = 0; elapsed = 0; directCalled = false; elevatedCalled = false;
+            FlClashShutdown.StopHelperServiceCore(
+                () => svcState == 0 ? System.ServiceProcess.ServiceControllerStatus.Running : System.ServiceProcess.ServiceControllerStatus.Stopped,
+                () => { directCalled = true; svcState = 1; },
+                () => { elevatedCalled = true; return false; },
+                ms => elapsed += ms, () => elapsed, svcLogs.Add);
+            Assert(directCalled && !elevatedCalled, "Direct service stop succeeds without elevation.");
+
+            svcState = 0; elapsed = 0; directCalled = false; elevatedCalled = false;
+            FlClashShutdown.StopHelperServiceCore(
+                () => svcState == 0 ? System.ServiceProcess.ServiceControllerStatus.Running : System.ServiceProcess.ServiceControllerStatus.Stopped,
+                () => { directCalled = true; throw new System.ComponentModel.Win32Exception(5, "Access denied"); },
+                () => { elevatedCalled = true; svcState = 1; return true; },
+                ms => elapsed += ms, () => elapsed, svcLogs.Add);
+            Assert(directCalled && elevatedCalled, "Access denied direct stop falls back to elevated stop.");
+
+            bool elevatedDeniedThrew = false; elapsed = 0;
+            try
+            {
+                FlClashShutdown.StopHelperServiceCore(
+                    () => System.ServiceProcess.ServiceControllerStatus.Running,
+                    () => { throw new System.ComponentModel.Win32Exception(5, "Access denied"); },
+                    () => false,
+                    ms => elapsed += ms, () => elapsed, svcLogs.Add);
+            }
+            catch (InvalidOperationException) { elevatedDeniedThrew = true; }
+            Assert(elevatedDeniedThrew, "Denied elevation for helper service stop must fail closed.");
 
             string localApps = @"C:\Users\u\AppData\Local";
             string programFiles = @"C:\Program Files";

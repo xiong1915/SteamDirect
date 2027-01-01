@@ -189,7 +189,7 @@ namespace SteamDirect
             var remotePacSnapshot = new ProxySnapshot { Flags = 4, AutoConfigUrl = "https://example.com:8443/proxy.pac" };
             Need(ProxySettings.LocalPorts(remotePacSnapshot).Count == 0, "remote PAC port mistakenly added to local ports");
 
-            foreach (int port in new[] { 7897, 10808, 10809, 9090 })
+            foreach (int port in new[] { 7892, 7893, 7897, 10808, 10809, 9090 })
             {
                 var listeners = new[] { new IPEndPoint(IPAddress.Loopback, port) };
                 Throws<InvalidOperationException>(() => ProxySettings.ValidateListeners(listeners, pacPorts),
@@ -197,13 +197,15 @@ namespace SteamDirect
             }
             ProxySettings.ValidateListeners(new[] { new IPEndPoint(IPAddress.Loopback, 443) }, pacPorts);
 
-            foreach (string component in new[] { "clash-nyanpasu", "hiddify", "sing-box", "karing", "clash_verge_rev" })
+            foreach (string component in new[] { "FlClashHelperService", "clash-nyanpasu", "hiddify", "sing-box", "karing", "clash_verge_rev" })
                 Need(ProxySettings.IsProxyComponent(component), "proxy component not recognized: " + component);
-            foreach (string nonProxy in new[] { "FlClashHelperService", "notepad", "node", "chrome", "steam" })
-                Need(!ProxySettings.IsProxyComponent(nonProxy), "non-proxy or helper service misclassified: " + nonProxy);
+            foreach (string nonProxy in new[] { "notepad", "node", "chrome", "steam" })
+                Need(!ProxySettings.IsProxyComponent(nonProxy), "non-proxy process misclassified: " + nonProxy);
 
             Throws<InvalidOperationException>(() => ProxySettings.ValidateAdvancedProxy("unrecognized output"), "unrecognized WinHTTP advproxy output accepted");
-            Need(ProxySettings.VerificationScopeSummary.Contains("不保证识别所有未知"), "verification scope summary must state unknown proxy limitation");
+            Need(ProxySettings.VerificationScopeSummary.Contains("FlClashHelperService") &&
+                ProxySettings.VerificationScopeSummary.Contains("不保证识别所有未知"),
+                "verification scope summary must cover FlClashHelperService and unknown proxy limitation");
         }
         private static void Parsing()
         {

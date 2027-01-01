@@ -3,19 +3,16 @@ using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Drawing;
 using System.IO;
 using System.Net;
-using System.Net.Sockets;
 using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.ServiceProcess;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Forms;
 using Microsoft.Win32;
 
 namespace SteamDirect
@@ -28,11 +25,16 @@ namespace SteamDirect
         };
 
         internal const string VerificationScopeSummary =
-            "已核验范围：WinINet 当前用户设置与机器策略、WinHTTP 默认/高级代理、进程/用户/机器级代理环境变量、活跃 VPN/TUN 网卡、IPv4/IPv6 出口路由与 DNS、已知代理进程与后台服务、本地代理/PAC 监听端口（注：不保证识别所有未知或自定义代理软件）。";
+            "已核验范围：WinINet 当前用户设置/注册表与机器策略、WinHTTP 默认/高级代理、进程/用户/机器级代理环境变量、DNS 解析缓存刷新、活跃 VPN/TUN 网卡、IPv4/IPv6 出口路由与 DNS、已知代理进程与后台服务（含 FlClashHelperService）、常见与代理进程持有的本地监听端口（注：不保证识别所有未知代理软件或路由器上游代理）。";
 
         private const int WmSettingChange = 0x001A;
         private const uint SmtoAbortIfHung = 0x0002;
         private static readonly IntPtr HwndBroadcast = new IntPtr(0xFFFF);
+
+        private static readonly HashSet<int> CommonProxyPorts = new HashSet<int>
+        {
+            7890, 7891, 7892, 7893, 7897, 10808, 10809
+        };
 
         [StructLayout(LayoutKind.Sequential)]
         private struct ConnOption { public int Option; public IntPtr Value; }
@@ -52,6 +54,7 @@ namespace SteamDirect
             public IntPtr Proxy;
             public IntPtr ProxyBypass;
         }
+
         [DllImport("wininet.dll", EntryPoint = "InternetSetOptionW", SetLastError = true)]
         private static extern bool SetConnOption(IntPtr handle, int option, ref ConnOptionList data, int length);
         [DllImport("wininet.dll", EntryPoint = "InternetQueryOptionW", SetLastError = true)]
@@ -64,12 +67,68 @@ namespace SteamDirect
         private static extern IntPtr GlobalFree(IntPtr memory);
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern IntPtr SendMessageTimeout(IntPtr hWnd, int msg, IntPtr wParam, string lParam, uint flags, uint timeout, out IntPtr result);
+        [DllImport("dnsapi.dll", EntryPoint = "DnsFlushResolverCache")]
+        private static extern bool DnsFlushResolverCacheNative();
+        [DllImport("iphlpapi.dll")]
+        private static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool order, int family, int tableClass, uint reserved);
 
         internal static void SetWinInetDirect()
         {
-            // WinINet supported API; don't edit undocumented DefaultConnectionSettings bytes.
+            // WinINet supported API; also clean stale HKCU Internet Settings values if any remain.
             ApplyDirectConnectionOptions();
+            CleanUserWinInetRegistryResiduals();
             RefreshConnection();
+        }
+
+        private static void CleanUserWinInetRegistryResiduals()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Internet Settings", true))
+                {
+                    if (key == null) return;
+                    object enable = key.GetValue("ProxyEnable");
+                    if (enable != null && Convert.ToInt32(enable) != 0)
+                        key.SetValue("ProxyEnable", 0, RegistryValueKind.DWord);
+                    if (!string.IsNullOrEmpty(key.GetValue("ProxyServer") as string))
+                        key.DeleteValue("ProxyServer", false);
+                    if (!string.IsNullOrEmpty(key.GetValue("AutoConfigURL") as string))
+                        key.DeleteValue("AutoConfigURL", false);
+                    if (!string.IsNullOrEmpty(key.GetValue("ProxyOverride") as string))
+                        key.DeleteValue("ProxyOverride", false);
+                }
+            }
+            catch (SecurityException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        internal static void CheckWinInetRegistryDirect()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Internet Settings"))
+                {
+                    if (key == null) return;
+                    object enableObj = key.GetValue("ProxyEnable");
+                    int enable = enableObj == null ? 0 : Convert.ToInt32(enableObj);
+                    string server = key.GetValue("ProxyServer") as string;
+                    string autoConfig = key.GetValue("AutoConfigURL") as string;
+                    if (enable != 0)
+                        throw new InvalidOperationException("注册表 ProxyEnable 仍为启用状态（值：" + enable + "），请检查是否有代理软件正在重写系统代理。");
+                    if (!string.IsNullOrWhiteSpace(server))
+                        throw new InvalidOperationException("注册表仍残留 ProxyServer：" + server + "。");
+                    if (!string.IsNullOrWhiteSpace(autoConfig))
+                        throw new InvalidOperationException("注册表仍残留 AutoConfigURL：" + autoConfig + "。");
+                }
+            }
+            catch (SecurityException ex)
+            {
+                throw new InvalidOperationException("无法读取当前用户 WinINet 注册表项，不能确认直连状态。", ex);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                throw new InvalidOperationException("无法读取当前用户 WinINet 注册表项，不能确认直连状态。", ex);
+            }
         }
 
         private static void ApplyDirectConnectionOptions()
@@ -158,7 +217,18 @@ namespace SteamDirect
         {
             if (!NotifyOption(IntPtr.Zero, 39, IntPtr.Zero, 0) || !NotifyOption(IntPtr.Zero, 37, IntPtr.Zero, 0))
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "Windows 未能刷新系统代理设置。");
-            Thread.Sleep(350);
+            Thread.Sleep(300);
+        }
+
+        internal static void FlushDnsCache(Action<string> log)
+        {
+            try
+            {
+                if (DnsFlushResolverCacheNative())
+                    log("已刷新 Windows DNS 解析缓存（清除可能的 Fake-IP 残留）。");
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
         }
 
         internal static ProxySnapshot CaptureConnection()
@@ -264,7 +334,6 @@ namespace SteamDirect
                 if (info.Proxy != IntPtr.Zero) GlobalFree(info.Proxy);
                 if (info.ProxyBypass != IntPtr.Zero) GlobalFree(info.ProxyBypass);
             }
-            // Newer Windows versions also have advanced WinHTTP proxy settings.
             try
             {
                 var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "netsh.exe"), "winhttp show advproxy") {
@@ -341,7 +410,6 @@ namespace SteamDirect
 
         internal static void CheckPrerequisites()
         {
-            // Proxy absence is verified after FlClash exits and user settings are cleared.
             foreach (var entry in FindMatchingEnvironmentVariables(EnvironmentVariableTarget.Machine))
                 throw new InvalidOperationException("机器级环境变量 " + entry.Key + " 设置了代理；未修改网络，请先核实。");
             foreach (var entry in FindMatchingEnvironmentVariables(EnvironmentVariableTarget.User))
@@ -350,9 +418,9 @@ namespace SteamDirect
                     throw new InvalidOperationException("用户环境变量 " + entry.Key + " 指向其他代理；未修改网络，请先核实。");
             }
         }
+
         private static bool IsFlClashLocalProxy(string value)
         {
-            // Never remove remote/corporate proxy values silently.
             return Regex.IsMatch(value.Trim(), @"^(?:(?:http|https|socks|socks4|socks4a|socks5|socks5h)://)?(?:127\.0\.0\.1|localhost|\[::1\]):\d+/?$", RegexOptions.IgnoreCase);
         }
 
@@ -380,11 +448,8 @@ namespace SteamDirect
                 log("已清除用户级本地代理环境变量：" + entry.Key);
                 userChanged = true;
             }
-            // This process may itself have inherited stale environment variables (including case variants).
             foreach (var entry in FindMatchingEnvironmentVariables(EnvironmentVariableTarget.Process))
-            {
                 Environment.SetEnvironmentVariable(entry.Key, null, EnvironmentVariableTarget.Process);
-            }
             if (userChanged) BroadcastEnvironmentChange();
         }
 
@@ -423,7 +488,6 @@ namespace SteamDirect
                 throw new InvalidOperationException("出口 DNS 指向本机或保留地址 " + address + "，无法排除 DNS 接管。");
         }
 
-        // Query the kernel routing table locally. No DNS lookup, socket connection or probe traffic.
         internal static void CheckRoutes()
         {
             var adapters = NetworkInterface.GetAllNetworkInterfaces();
@@ -472,6 +536,7 @@ namespace SteamDirect
             var issues = new List<string>();
             Action[] checks = {
                 () => ValidateWinInetDirect(CaptureConnection()),
+                CheckWinInetRegistryDirect,
                 CheckMachineWinInetPolicy,
                 CheckWinHttp, CheckEnvironment, CheckTunnels, CheckRoutes, CheckProxyProcesses, () => CheckProxyPorts(null)
             };
@@ -483,9 +548,32 @@ namespace SteamDirect
             return issues.Count == 0 ? null : string.Join("；", issues);
         }
 
+        internal static void WaitForDirectReady(HashSet<int> previousPorts, int timeoutMs, Action<string> log)
+        {
+            var watch = Stopwatch.StartNew();
+            while (true)
+            {
+                try
+                {
+                    CheckDirect(previousPorts);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    if (watch.ElapsedMilliseconds >= timeoutMs) throw;
+                    // Re-apply WinINet direct in case a dying proxy touched settings right before exit.
+                    try { SetWinInetDirect(); } catch { }
+                    if (log != null && watch.ElapsedMilliseconds < 400)
+                        log("等待本机代理/虚拟网卡完全释放：" + ex.Message);
+                    Thread.Sleep(350);
+                }
+            }
+        }
+
         internal static void CheckDirect(HashSet<int> previousPorts)
         {
             ValidateWinInetDirect(CaptureConnection());
+            CheckWinInetRegistryDirect();
             CheckMachineWinInetPolicy();
             CheckWinHttp();
             CheckEnvironment();
@@ -493,14 +581,16 @@ namespace SteamDirect
             CheckRoutes();
             CheckProxyProcesses();
             CheckProxyPorts(previousPorts);
+            CheckProxyOwnedListeners();
             ValidateWinInetDirect(CaptureConnection());
         }
 
         private static readonly HashSet<string> ProxyComponents = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "FlClash", "FlClashCore", "clash", "clashcore", "clashmeta", "clashpremium", "clashwin64", "ClashforWindows",
+            "FlClash", "FlClashCore", "FlClashHelperService", "FlClashHelper",
+            "clash", "clashcore", "clashmeta", "clashmetaservice", "clashpremium", "clashwin64", "ClashforWindows",
             "clashverge", "clashvergerev", "clashvergeservice", "clashvergeserviceipc", "clashnyanpasu", "nyanpasuservice",
-            "clashparty", "vergemihomo", "vergemihomoalpha", "mihomo", "mihomocore", "mihomoparty", "mihomoservice",
+            "clashparty", "vergemihomo", "vergemihomoalpha", "mihomo", "mihomocore", "mihomoparty", "mihomoservice", "mihomohelper",
             "singbox", "singboxservice", "v2rayN", "v2raynservice", "v2ray", "v2raycore", "v2raya", "xray", "xraycore",
             "Shadowsocks", "ShadowsocksR", "sslocal", "ssrlocal", "sstap", "netch", "privoxy", "gost", "brook",
             "trojan", "hysteria", "hysteria2", "tuic", "juicity", "naive", "naiveproxy", "nekoray", "nekobox",
@@ -529,7 +619,7 @@ namespace SteamDirect
                         string name = process.ProcessName;
                         if (IsProxyComponent(name)) found.Add(name + " (PID " + process.Id + ")");
                     }
-                    catch (InvalidOperationException) { } // Process exited during the snapshot.
+                    catch (InvalidOperationException) { }
                 }
             }
             finally { foreach (Process process in processes) process.Dispose(); }
@@ -555,7 +645,7 @@ namespace SteamDirect
             }
             finally { foreach (ServiceController service in services) service.Dispose(); }
             if (found.Count > 0)
-                throw new InvalidOperationException("代理/VPN 后台服务尚未停止：" + string.Join("、", found) + "。请通过对应软件退出服务模式。");
+                throw new InvalidOperationException("代理/VPN 后台服务尚未停止：" + string.Join("、", found) + "。请停止对应后台服务后重试。");
         }
 
         internal static HashSet<int> LocalPorts(ProxySnapshot snapshot)
@@ -583,7 +673,7 @@ namespace SteamDirect
         {
             foreach (var ep in listeners)
             {
-                if (ep.Port == 7890 || ep.Port == 7891 || ep.Port == 7897 || ep.Port == 10808 || ep.Port == 10809 ||
+                if (CommonProxyPorts.Contains(ep.Port) ||
                     (previousPorts != null && previousPorts.Contains(ep.Port)))
                     throw new InvalidOperationException("本地端口 " + ep.Port + " 仍有程序监听，可能是代理程序。请检查 FlClash/其他代理程序后重试。");
             }
@@ -595,10 +685,52 @@ namespace SteamDirect
             ValidateListeners(properties.GetActiveTcpListeners(), previousPorts);
             ValidateListeners(properties.GetActiveUdpListeners(), previousPorts);
         }
+
+        private static void CheckProxyOwnedListeners()
+        {
+            var proxyPids = new Dictionary<int, string>();
+            Process[] processes = Process.GetProcesses();
+            try
+            {
+                foreach (Process process in processes)
+                {
+                    try
+                    {
+                        if (IsProxyComponent(process.ProcessName))
+                            proxyPids[process.Id] = process.ProcessName;
+                    }
+                    catch (InvalidOperationException) { }
+                }
+            }
+            finally { foreach (Process process in processes) process.Dispose(); }
+            if (proxyPids.Count == 0) return;
+
+            CheckOwnedTcpListeners(2, 24, 20, 8, proxyPids);  // AF_INET
+            CheckOwnedTcpListeners(23, 56, 52, 20, proxyPids); // AF_INET6
+        }
+
+        private static void CheckOwnedTcpListeners(int family, int rowSize, int pidOffset, int portOffset, Dictionary<int, string> proxyPids)
+        {
+            int size = 0;
+            GetExtendedTcpTable(IntPtr.Zero, ref size, false, family, 3, 0); // TCP_TABLE_OWNER_PID_LISTENER
+            if (size <= 4) return;
+            IntPtr buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                if (GetExtendedTcpTable(buffer, ref size, false, family, 3, 0) != 0) return;
+                int count = Marshal.ReadInt32(buffer);
+                for (int i = 0; i < count; i++)
+                {
+                    IntPtr row = IntPtr.Add(buffer, 4 + i * rowSize);
+                    int pid = Marshal.ReadInt32(row, pidOffset);
+                    string owner;
+                    if (!proxyPids.TryGetValue(pid, out owner)) continue;
+                    int rawPort = Marshal.ReadInt32(row, portOffset);
+                    int port = ((rawPort & 0xFF) << 8) | ((rawPort >> 8) & 0xFF);
+                    throw new InvalidOperationException("代理组件 " + owner + " (PID " + pid + ") 仍在监听本地端口 " + port + "。");
+                }
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
     }
-}
-
-namespace SteamDirect
-{
-
 }

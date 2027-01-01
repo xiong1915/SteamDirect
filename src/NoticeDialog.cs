@@ -63,7 +63,8 @@ namespace SteamDirect
                     actions.Controls.Add(yes);
                 }
                 layout.Controls.Add(actions, 0, 2);
-                window.AcceptButton = window.CancelButton = close;
+                window.CancelButton = close;
+                if (buttons == MessageBoxButtons.OK) window.AcceptButton = close;
                 window.Controls.Add(layout);
                 AppTheme.Apply(window);
                 window.ResumeLayout(true);
